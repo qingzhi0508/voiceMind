@@ -14,12 +14,12 @@
 ## 📁 关键文件位置
 
 ```
-VoiceMindWindows/src-tauri/src/
+src-tauri/src/
 ├── network.rs           # 网络通信层
 ├── commands.rs         # Tauri命令层
 └── main.rs             # 入口和事件注册
 
-VoiceMindWindows/src/
+src/
 ├── index.html          # 前端UI
 └── script.js           # 前端逻辑
 ```

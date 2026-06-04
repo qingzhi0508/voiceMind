@@ -22,9 +22,9 @@
 ## Release process
 
 1. Increase the app version in:
-   `VoiceMindWindows/package.json`
-   `VoiceMindWindows/src-tauri/Cargo.toml`
-   `VoiceMindWindows/src-tauri/tauri.conf.json`
+   `package.json`
+   `src-tauri/Cargo.toml`
+   `src-tauri/tauri.conf.json`
 2. Make sure GitHub CLI is logged in and the release repository is writable:
 
 ```powershell
@@ -40,7 +40,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PATH="C:\Users\cayden.xie\.tauri\voicemind-update
 4. Publish the Windows release directly to GitHub Releases:
 
 ```powershell
-cd D:\data\voice-mind\VoiceMindWindows
+cd D:\my-data\voicemind-universe
 npm run release:github -- `
   -ReleaseNotesPath "D:\data\voice-mind\release-notes.txt"
 ```
@@ -57,7 +57,7 @@ The publish script will:
 5. For historical versions or reruns, point the script at the exact tag/version you want to publish:
 
 ```powershell
-cd D:\data\voice-mind\VoiceMindWindows
+cd D:\my-data\voicemind-universe
 npm run release:github -- `
   -Version "0.1.0" `
   -Tag "v0.1.0" `
@@ -68,7 +68,7 @@ npm run release:github -- `
 6. If you only want to inspect the generated manifest and resolved asset list without uploading, use dry run:
 
 ```powershell
-cd D:\data\voice-mind\VoiceMindWindows
+cd D:\my-data\voicemind-universe
 npm run release:github -- -DryRun
 ```
 

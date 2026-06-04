@@ -14,7 +14,7 @@
 ## 📁 关键文件位置
 
 ```
-VoiceMindWindows/src/
+src/
 ├── index.html           # 主HTML文件 ⚠️ 需要重构
 ├── styles.css           # 样式文件 ⚠️ 需要重构
 └── script.js            # JavaScript逻辑（可能需要）

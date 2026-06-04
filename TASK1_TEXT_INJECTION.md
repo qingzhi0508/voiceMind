@@ -14,7 +14,7 @@
 ## 📁 关键文件位置
 
 ```
-VoiceMindWindows/src-tauri/src/
+src-tauri/src/
 ├── injection.rs           # 主要的文本注入实现 ⚠️ 需要优化
 ├── network.rs            # 网络通信，会调用注入功能
 └── main.rs              # 入口文件

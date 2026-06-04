@@ -142,7 +142,7 @@ Bonjour服务发现机制在Windows上可能不稳定。
 
 ### 后端 Rust 代码
 ```
-VoiceMindWindows/src-tauri/src/
+src-tauri/src/
 ├── main.rs           - 入口和状态管理
 ├── pairing.rs        - 配对逻辑
 ├── network.rs        - 网络通信 ⚠️ 需完善
@@ -156,7 +156,7 @@ VoiceMindWindows/src-tauri/src/
 
 ### 前端代码
 ```
-VoiceMindWindows/src/
+src/
 └── index.html       - 完整前端 ⚠️ 需重构
 ```
 
