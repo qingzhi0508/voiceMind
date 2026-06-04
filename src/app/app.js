@@ -143,22 +143,42 @@ async function playHistoryAudio(record) {
     input.placeholder = t("records.manualInputPlaceholder");
     input.className = "voice-manual-input-field";
 
+    let saveTimer = null;
+    let saved = false;
+
+    const doSave = async () => {
+      if (saved) return;
+      const text = input.value.trim();
+      if (!text) return;
+      saved = true;
+      wrapper.remove();
+      try {
+        await invoke("update_history_text", { id: record.id, text });
+        state.history = state.history.map(item =>
+          item.id === record.id ? { ...item, text } : item
+        );
+        renderHistory();
+        toast("识别完成");
+      } catch (err) {
+        toast(`${t("records.recognizeFailed")}${err}`);
+      }
+    };
+
+    // Auto-save after 1.5s of no new text input
+    input.addEventListener("input", () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      if (input.value.trim()) {
+        saveTimer = setTimeout(doSave, 1500);
+      }
+    });
+
+    // Manual save on Enter
     input.addEventListener("keydown", async (e) => {
       if (e.key === "Enter") {
-        const text = input.value.trim();
-        if (!text) return;
-        wrapper.remove();
-        try {
-          await invoke("update_history_text", { id: record.id, text });
-          state.history = state.history.map(item =>
-            item.id === record.id ? { ...item, text } : item
-          );
-          renderHistory();
-          toast("识别完成");
-        } catch (err) {
-          toast(`${t("records.recognizeFailed")}${err}`);
-        }
+        if (saveTimer) clearTimeout(saveTimer);
+        doSave();
       } else if (e.key === "Escape") {
+        if (saveTimer) clearTimeout(saveTimer);
         wrapper.remove();
       }
     });
