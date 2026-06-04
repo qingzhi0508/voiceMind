@@ -85,7 +85,7 @@ function getSystemSpeechLabel() {
   const platform = (navigator.platform || "").toLowerCase();
   const userAgent = (navigator.userAgent || "").toLowerCase();
   if (platform.includes("mac") || userAgent.includes("mac os")) return "Apple Speech";
-  if (platform.includes("win") || userAgent.includes("windows")) return t("speech.systemEngineWin");
+  if (platform.includes("win") || userAgent.includes("windows")) return t("speech.systemEngine");
   return t("speech.systemEngine");
 }
 
@@ -427,7 +427,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       await invoke("save_settings", { settings: { ...state.settings, asr_engine: engine } });
       if (!silent) {
         const labels = {
-          local: "\u5df2\u5207\u6362\u5230 Windows \u672c\u5730\u8bc6\u522b",
+          local: "\u5df2\u5207\u6362\u5230\u7cfb\u7edf\u672c\u5730\u8bc6\u522b",
           cloud: "\u5df2\u5207\u6362\u5230 Volcengine ASR",
           qwen3_local: "\u5df2\u5207\u6362\u5230 Qwen3-ASR \u672c\u5730\u8bc6\u522b",
           third_party: "\u5df2\u5207\u6362\u5230\u7b2c\u4e09\u65b9\u8bed\u97f3\u8bc6\u522b",
@@ -1141,7 +1141,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
            closeEngineConfig();
            if (state.localAsrAvailable === false) {
              renderEngineSelection();
-             toast("Windows 本地语音识别当前不可用");
+             toast("系统语音识别当前不可用");
              return;
            }
            await selectAsrEngine(engine);

@@ -72,7 +72,7 @@ const messages = {
     "speech.subtitle": "语音识别引擎选择与 ASR 配置",
     "speech.engineTitle": "识别引擎",
     "speech.systemEngine": "系统语音识别",
-    "speech.systemEngineWin": "系统语音识别",
+
     "speech.systemEngineDesc": "离线识别 · 无需网络 · 系统内置",
     "speech.cloudDesc": "云端识别 · 支持: zh-CN, en-US",
     "speech.qwenName": "Qwen3-ASR (本地 AI)",
@@ -102,10 +102,10 @@ const messages = {
     "speech.thirdPartyHintMissing": "尚未配置第三方语音识别，请先配置目标软件和录音快捷键。",
 
     "permissions.title": "权限",
-    "permissions.subtitle": "Windows 文本注入所需的权限",
+    "permissions.subtitle": "文本注入所需的权限",
     "permissions.accessibility": "辅助功能权限",
     "permissions.authorized": "状态: 已授权",
-    "permissions.description": "Windows 键盘注入通过 SendInput 实现，无需额外权限授予。",
+    "permissions.description": "键盘注入通过系统 API 实现，无需额外权限授予。",
     "permissions.checkStatus": "检查状态",
     "permissions.openSystemSettings": "打开系统设置",
 
@@ -124,7 +124,7 @@ const messages = {
     "settings.save": "保存设置",
     "settings.reload": "重新加载",
 
-    "about.description": "iPhone 无线麦克风 · Windows 端",
+    "about.description": "手机无线麦克风 · 桌面端",
     "about.checkUpdates": "检查更新",
     "about.openReleases": "打开 Releases",
     "about.userGuide": "使用指南",
@@ -216,7 +216,7 @@ const messages = {
     "speech.subtitle": "Speech engine selection and ASR settings",
     "speech.engineTitle": "Recognition Engine",
     "speech.systemEngine": "System Speech Recognition",
-    "speech.systemEngineWin": "System Speech Recognition",
+
     "speech.systemEngineDesc": "Offline recognition · No network required · Built in",
     "speech.cloudDesc": "Cloud recognition · Supports: zh-CN, en-US",
     "speech.qwenName": "Qwen3-ASR (Local AI)",
@@ -246,10 +246,10 @@ const messages = {
     "speech.thirdPartyHintMissing": "Third-party speech recognition is not configured. Set the target app and recording shortcut first.",
 
     "permissions.title": "Permissions",
-    "permissions.subtitle": "Permissions required for Windows text injection",
+    "permissions.subtitle": "Permissions required for text injection",
     "permissions.accessibility": "Accessibility Permission",
     "permissions.authorized": "Status: Authorized",
-    "permissions.description": "Windows keyboard injection uses SendInput and does not require extra permission grants.",
+    "permissions.description": "Keyboard injection uses system APIs and does not require extra permission grants.",
     "permissions.checkStatus": "Check Status",
     "permissions.openSystemSettings": "Open System Settings",
 
@@ -268,7 +268,7 @@ const messages = {
     "settings.save": "Save Settings",
     "settings.reload": "Reload",
 
-    "about.description": "iPhone wireless microphone · Windows app",
+    "about.description": "Wireless microphone · Desktop",
     "about.checkUpdates": "Check Updates",
     "about.openReleases": "Open Releases",
     "about.userGuide": "User Guide",
