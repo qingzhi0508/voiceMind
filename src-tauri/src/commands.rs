@@ -2,6 +2,7 @@ use crate::{asr, AppState, speech::HistoryItem};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, PhysicalPosition, Position, State};
 use std::net::UdpSocket;
+use std::sync::Arc;
 use tracing::info;
 
 #[cfg(windows)]
@@ -711,6 +712,103 @@ pub async fn delete_history_item(state: State<'_, AppState>, id: String) -> Resu
     Ok(())
 }
 
+#[tauri::command]
+pub async fn recognize_history_third_party(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    // 1. Read audio from history
+    let audio_path = {
+        let store = state.history_store.lock().await;
+        let record = store.get(&id).ok_or_else(|| "History record not found".to_string())?;
+        record.audio_path.ok_or_else(|| "History record has no audio file".to_string())?
+    };
+
+    // 2. Read third-party settings
+    let tp_settings = {
+        let settings = state.settings_store.lock().await;
+        settings.get().third_party_asr.clone()
+    };
+
+    if tp_settings.shortcut.is_empty() {
+        return Err("Third-party ASR shortcut not configured".to_string());
+    }
+
+    // 3. Start virtual mic if needed
+    if tp_settings.use_virtual_mic {
+        let (active, _) = crate::network::get_virtual_mic_info();
+        if !active {
+            match crate::virtual_mic::VirtualMicHandle::start("CABLE") {
+                Ok(queue) => {
+                    crate::network::set_global_virtual_mic(queue);
+                    info!("Third-party re-recognition: auto-started virtual mic");
+                }
+                Err(e) => {
+                    return Err(format!("Failed to start virtual mic: {}", e));
+                }
+            }
+        }
+    }
+
+    // 4. Read and parse WAV file
+    let wav_bytes = std::fs::read(&audio_path)
+        .map_err(|e| format!("Failed to read audio: {}", e))?;
+    let pcm_start = find_pcm_start(&wav_bytes)?;
+    let wav_info = parse_wav_header(&wav_bytes)?;
+    let pcm_data = &wav_bytes[pcm_start..];
+
+    // 5. Convert to virtual mic format (48kHz mono)
+    let converted = crate::network::convert_pcm16_to_virtual_mic_format(
+        pcm_data, wav_info.sample_rate, wav_info.channels,
+    );
+
+    // 6. Parse shortcut and press key down
+    let keys = crate::injection::parse_shortcut(&tp_settings.shortcut)
+        .map_err(|e| format!("Failed to parse shortcut: {}", e))?;
+
+    let delay = tp_settings.pre_delay_ms;
+    if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    }
+
+    let mode = tp_settings.shortcut_mode.to_lowercase();
+    crate::injection::shortcut_key_down(&keys);
+    info!("Third-party re-recognition: shortcut key_down, mode={}", mode);
+
+    if mode == "toggle" {
+        crate::injection::shortcut_key_up(&keys);
+        info!("Third-party re-recognition: toggle tap released");
+    }
+
+    // 7. Feed audio to virtual mic in chunks
+    let chunk_size = 4800; // ~50ms of 48kHz 16-bit mono
+    for chunk in converted.chunks(chunk_size) {
+        crate::network::push_to_virtual_mic(chunk);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+
+    // 8. Wait a bit for the last audio to be consumed
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    // 9. Release shortcut (hold mode)
+    if mode != "toggle" {
+        crate::injection::shortcut_key_up(&keys);
+        info!("Third-party re-recognition: shortcut key_up");
+    } else {
+        // Toggle mode: tap again to stop
+        crate::injection::shortcut_key_down(&keys);
+        crate::injection::shortcut_key_up(&keys);
+        info!("Third-party re-recognition: toggle tap to stop");
+    }
+
+    info!("Third-party re-recognition: audio playback complete for {}", id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_history_text(state: State<'_, AppState>, id: String, text: String) -> Result<(), String> {
+    let mut store = state.history_store.lock().await;
+    store.update_text(&id, text);
+    Ok(())
+}
+
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HistoryAudioData {
@@ -768,6 +866,98 @@ fn read_history_wav_info(path: &str) -> Result<WavInfo, String> {
         data_bytes: bytes.len(),
         duration_ms: Some((pcm_len as u64 * 1000) / (sample_rate as u64 * channels as u64 * 2)),
     })
+}
+
+struct WavHeaderInfo {
+    sample_rate: u32,
+    channels: u32,
+}
+
+fn find_pcm_start(wav_bytes: &[u8]) -> Result<usize, String> {
+    if wav_bytes.len() < 44 || &wav_bytes[0..4] != b"RIFF" {
+        return Err("Invalid WAV file".to_string());
+    }
+    let mut offset = 12usize;
+    while offset + 8 <= wav_bytes.len() {
+        let chunk_id = &wav_bytes[offset..offset + 4];
+        let chunk_len = u32::from_le_bytes(wav_bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        if chunk_id == b"data" {
+            return Ok(offset + 8);
+        }
+        offset = offset + 8 + chunk_len + (chunk_len % 2);
+    }
+    Err("WAV file missing data chunk".to_string())
+}
+
+fn parse_wav_header(wav_bytes: &[u8]) -> Result<WavHeaderInfo, String> {
+    if wav_bytes.len() < 44 {
+        return Err("WAV file too small".to_string());
+    }
+    let mut offset = 12usize;
+    let mut sample_rate = 0u32;
+    let mut channels = 0u32;
+    while offset + 8 <= wav_bytes.len() {
+        let chunk_id = &wav_bytes[offset..offset + 4];
+        let chunk_len = u32::from_le_bytes(wav_bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let data_start = offset + 8;
+        let data_end = data_start.saturating_add(chunk_len).min(wav_bytes.len());
+        if chunk_id == b"fmt " && data_end >= data_start + 16 {
+            channels = u16::from_le_bytes(wav_bytes[data_start + 2..data_start + 4].try_into().unwrap()) as u32;
+            sample_rate = u32::from_le_bytes(wav_bytes[data_start + 4..data_start + 8].try_into().unwrap());
+            return Ok(WavHeaderInfo { sample_rate, channels });
+        }
+        offset = data_start + chunk_len + (chunk_len % 2);
+    }
+    Err("WAV fmt chunk not found".to_string())
+}
+
+fn pcm_i16_to_f32(pcm: &[u8]) -> Vec<f32> {
+    pcm.chunks_exact(2)
+        .map(|chunk| {
+            let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+            sample as f32 / 32768.0
+        })
+        .collect()
+}
+
+async fn recognize_with_cloud(
+    state: &State<'_, AppState>,
+    pcm_data: &[u8],
+    _sample_rate: u32,
+    _channels: u32,
+    settings: &crate::settings::Settings,
+) -> Result<String, String> {
+    use tokio::sync::oneshot;
+    let (tx, rx) = oneshot::channel();
+    let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
+    let callback = Arc::new(move |result: crate::asr::AsrResult| {
+        if let Some(sender) = tx.lock().ok().and_then(|mut g| g.take()) {
+            let _ = sender.send(result.text);
+        }
+    });
+
+    let provider_guard = state.asr_provider.lock().await;
+    let provider = provider_guard.as_ref()
+        .ok_or_else(|| "Cloud ASR not configured. Please configure Volcengine ASR first.".to_string())?;
+
+    let config = crate::asr::VolcengineConfig {
+        app_id: settings.asr.app_id.clone(),
+        access_key: settings.asr.access_key.clone(),
+        resource_id: settings.asr.resource_id.clone(),
+        language: settings.asr.asr_language.clone(),
+    };
+
+    let mut session = provider.create_session(callback);
+    provider.connect_session(&mut session).await
+        .map_err(|e| format!("Cloud ASR connect failed: {}", e))?;
+    session.send_audio(pcm_data).await
+        .map_err(|e| format!("Cloud ASR send failed: {}", e))?;
+    session.finish().await
+        .map_err(|e| format!("Cloud ASR finish failed: {}", e))?;
+
+    drop(provider_guard);
+
+    rx.await.map_err(|_| "Cloud ASR result channel closed".to_string())
 }
 
 #[cfg(windows)]
@@ -956,17 +1146,60 @@ pub struct HistoryAudioRecognitionResult {
 
 #[tauri::command]
 pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> Result<HistoryAudioRecognitionResult, String> {
-    let (audio_path, language) = {
+    let (audio_path, engine, settings) = {
         let store = state.history_store.lock().await;
         let record = store.get(&id).ok_or_else(|| "History record not found".to_string())?;
         let audio_path = record.audio_path.ok_or_else(|| "History record has no audio file".to_string())?;
         drop(store);
         let settings = state.settings_store.lock().await;
-        let qwen = settings.get().qwen3_asr;
-        (audio_path, qwen.language)
+        let s = settings.get();
+        (audio_path, s.asr_engine.clone(), s)
     };
+
     let wav = read_history_wav_info(&audio_path)?;
-    let text = recognize_with_system_speech(audio_path, language).await?.trim().to_string();
+    let text = match engine.as_str() {
+        "cloud" => {
+            let audio_data = std::fs::read(&audio_path)
+                .map_err(|e| format!("Failed to read audio: {}", e))?;
+            // Extract PCM data from WAV (skip header)
+            let pcm_start = find_pcm_start(&audio_data)?;
+            let pcm_data = audio_data[pcm_start..].to_vec();
+            let wav_info = parse_wav_header(&audio_data)?;
+            recognize_with_cloud(&state, &pcm_data, wav_info.sample_rate, wav_info.channels, &settings).await?
+        }
+        "qwen3_local" => {
+            let audio_data = std::fs::read(&audio_path)
+                .map_err(|e| format!("Failed to read audio: {}", e))?;
+            let pcm_start = find_pcm_start(&audio_data)?;
+            let pcm_data = &audio_data[pcm_start..];
+            let wav_info = parse_wav_header(&audio_data)?;
+            let config = crate::qwen_asr::QwenAsrConfig {
+                model_size: settings.qwen3_asr.model_size.clone(),
+                model_dir: crate::qwen_asr::get_model_dir(&settings.qwen3_asr.model_size),
+                language: settings.qwen3_asr.language.clone(),
+            };
+            crate::qwen_asr::recognize_offline(pcm_data, wav_info.sample_rate, wav_info.channels, &config).await?
+        }
+        "qwen3_onnx" => {
+            let audio_data = std::fs::read(&audio_path)
+                .map_err(|e| format!("Failed to read audio: {}", e))?;
+            let pcm_start = find_pcm_start(&audio_data)?;
+            let pcm_data = &audio_data[pcm_start..];
+            let wav_info = parse_wav_header(&audio_data)?;
+            let engine_guard = state.qwen3_onnx_engine.lock().unwrap();
+            let onnx_engine = engine_guard.as_ref()
+                .ok_or_else(|| "ONNX engine not loaded. Please load it first.".to_string())?;
+            let samples = pcm_i16_to_f32(pcm_data);
+            onnx_engine.transcribe(&samples, wav_info.sample_rate)?
+        }
+        _ => {
+            // Default: local / system speech
+            let language = settings.qwen3_asr.language.clone();
+            recognize_with_system_speech(audio_path, language).await?
+        }
+    };
+
+    let text = text.trim().to_string();
     if !text.is_empty() {
         let mut store = state.history_store.lock().await;
         store.update_text(&id, text.clone());

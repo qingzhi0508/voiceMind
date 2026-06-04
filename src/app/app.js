@@ -82,11 +82,7 @@ function formatAudioDuration(durationMs) {
 
 
 function getSystemSpeechLabel() {
-  const platform = (navigator.platform || "").toLowerCase();
-  const userAgent = (navigator.userAgent || "").toLowerCase();
-  if (platform.includes("mac") || userAgent.includes("mac os")) return "Apple Speech";
-  if (platform.includes("win") || userAgent.includes("windows")) return t("speech.systemEngine");
-  return t("speech.systemEngine");
+  return t("records.recognize");
 }
 
 function isOriginalAudioPlaceholder(text) {
@@ -123,6 +119,54 @@ async function playHistoryAudio(record) {
   if (!audio.paused) audio.pause();
   else await audio.play();
 }
+  async function triggerThirdPartyRecognition(record, container) {
+    try {
+      await invoke("recognize_history_third_party", { id: record.id });
+    } catch (e) {
+      toast(`${t("records.recognizeFailed")}${e}`);
+      return;
+    }
+    // After audio playback + shortcut trigger, show input box for user to confirm result
+    showManualRecognitionInput(record, container);
+  }
+
+  function showManualRecognitionInput(record, container) {
+    // Remove existing input if any
+    const existing = container.querySelector(".voice-manual-input");
+    if (existing) { existing.remove(); return; }
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "voice-manual-input";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.placeholder = t("records.manualInputPlaceholder");
+    input.className = "voice-manual-input-field";
+
+    input.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        const text = input.value.trim();
+        if (!text) return;
+        wrapper.remove();
+        try {
+          await invoke("update_history_text", { id: record.id, text });
+          state.history = state.history.map(item =>
+            item.id === record.id ? { ...item, text } : item
+          );
+          renderHistory();
+          toast("识别完成");
+        } catch (err) {
+          toast(`${t("records.recognizeFailed")}${err}`);
+        }
+      } else if (e.key === "Escape") {
+        wrapper.remove();
+      }
+    });
+
+    wrapper.appendChild(input);
+    container.appendChild(wrapper);
+    input.focus();
+  }
 
 async function recognizeHistoryAudio(record) {
   if (!record.audio_path || historyAudioRecognizing.has(record.id)) return;
@@ -136,7 +180,7 @@ async function recognizeHistoryAudio(record) {
       audio_duration_ms: result.duration_ms || item.audio_duration_ms,
       audio_bytes: result.bytes || item.audio_bytes,
     } : item);
-    toast(result.text ? `${getSystemSpeechLabel()}\u8bc6\u522b\u5b8c\u6210` : "\u672a\u8bc6\u522b\u5230\u6587\u5b57");
+    toast(result.text ? `\u8bc6\u522b\u5b8c\u6210` : "\u672a\u8bc6\u522b\u5230\u6587\u5b57");
   } catch (error) {
     // Extract first meaningful line from error (strip PowerShell boilerplate)
     const errStr = String(error || "");
@@ -635,7 +679,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             recognizeButton.textContent = isRecognizing ? t("records.recognizing") : getSystemSpeechLabel();
             recognizeButton.addEventListener("click", event => {
               event.stopPropagation();
-              recognizeHistoryAudio(r);
+              const engine = state.settings?.asr_engine || "local";
+              if (engine === "third_party") {
+                triggerThirdPartyRecognition(r, voiceRecord);
+              } else {
+                recognizeHistoryAudio(r);
+              }
             });
             actionGroup.appendChild(recognizeButton);
 

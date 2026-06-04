@@ -429,6 +429,8 @@ fn main() {
             commands::get_history,
             commands::clear_history,
             commands::delete_history_item,
+            commands::update_history_text,
+            commands::recognize_history_third_party,
             commands::get_history_audio_data_url,
             commands::open_file_location,
             commands::recognize_history_audio,

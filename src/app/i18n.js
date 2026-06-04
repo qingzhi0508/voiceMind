@@ -49,6 +49,9 @@ const messages = {
     "records.yesterday": "昨天",
     "records.openFolder": "打开文件夹",
     "records.recognizing": "识别中...",
+    "records.recognize": "语音识别",
+    "records.manualInputPlaceholder": "输入识别结果，按回车确认",
+    "records.recognizeFailed": "识别失败: ",
     "records.emptyContent": "(空内容)",
     "records.duration": "时长 {duration}",
 
@@ -199,6 +202,9 @@ const messages = {
     "records.yesterday": "Yesterday",
     "records.openFolder": "Open Folder",
     "records.recognizing": "Recognizing...",
+    "records.recognize": "Recognize",
+    "records.manualInputPlaceholder": "Type result, press Enter to confirm",
+    "records.recognizeFailed": "Recognition failed: ",
     "records.emptyContent": "(Empty)",
     "records.duration": "Duration {duration}",
 
