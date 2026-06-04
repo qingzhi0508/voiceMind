@@ -948,6 +948,7 @@
   justify-content: space-between;
   gap: 12px;
 }
+.config-banner[hidden] { display: none !important; }
 .voice-title {
   margin: 0;
 }
