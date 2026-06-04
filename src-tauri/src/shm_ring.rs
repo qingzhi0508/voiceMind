@@ -3,7 +3,7 @@
 //! The VoiceMind app writes f32 samples into this ring; the AudioServerPlugin
 //! (VoiceMindMic.driver) reads them out in its `process_io` callback.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use tracing::info;
 
 /// Magic number to validate the shared memory segment.
@@ -21,8 +21,8 @@ struct ShmHeader {
     version: AtomicU32,
     sample_rate: AtomicU32,
     channels: AtomicU32,
-    write_pos: AtomicU32,  // next write position (mod capacity)
-    read_pos: AtomicU32,   // next read position (mod capacity)
+    write_pos: AtomicU64,  // monotonic next write cursor
+    read_pos: AtomicU64,   // monotonic next read cursor
     active: AtomicU32,     // 1 = producer alive
     _padding: [u32; 1],
 }
@@ -142,26 +142,28 @@ impl ShmProducer {
         let ring_ptr = unsafe { self.ptr.add(HEADER_SIZE_BYTES) } as *mut f32;
         let capacity = RING_CAPACITY_SAMPLES as usize;
 
-        let mut write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) } as usize;
+        let write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) };
+        let mut next_write_pos = write_pos;
 
         for &sample in samples {
+            let idx = (next_write_pos % RING_CAPACITY_SAMPLES as u64) as usize;
             unsafe {
-                *ring_ptr.add(write_pos % capacity) = sample;
+                *ring_ptr.add(idx) = sample;
             }
-            write_pos += 1;
+            next_write_pos += 1;
         }
 
         // If we've written more than capacity, advance read_pos to skip overwritten data
-        let read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) } as usize;
-        let min_read = write_pos.saturating_sub(capacity);
+        let read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) };
+        let min_read = next_write_pos.saturating_sub(capacity as u64);
         if read_pos < min_read {
             unsafe {
-                (*header).read_pos.store((min_read % capacity) as u32, Ordering::Release);
+                (*header).read_pos.store(min_read, Ordering::Release);
             }
         }
 
         unsafe {
-            (*header).write_pos.store((write_pos % capacity) as u32, Ordering::Release);
+            (*header).write_pos.store(next_write_pos, Ordering::Release);
         }
     }
 
@@ -261,20 +263,28 @@ impl ShmConsumer {
         let ring_ptr = unsafe { self.ptr.add(HEADER_SIZE_BYTES) } as *const f32;
         let capacity = RING_CAPACITY_SAMPLES as usize;
 
-        let write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) } as usize;
-        let read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) } as usize;
+        let write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) };
+        let mut read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) };
 
-        let available = write_pos.saturating_sub(read_pos).min(capacity);
+        let mut available = write_pos.saturating_sub(read_pos);
+        if available > capacity as u64 {
+            read_pos = write_pos - capacity as u64;
+            unsafe {
+                (*header).read_pos.store(read_pos, Ordering::Release);
+            }
+            available = capacity as u64;
+        }
+        let available = available as usize;
         let to_read = available.min(out.len());
 
         for i in 0..to_read {
-            let idx = (read_pos + i) % capacity;
+            let idx = ((read_pos + i as u64) % capacity as u64) as usize;
             out[i] = unsafe { *ring_ptr.add(idx) };
         }
 
-        let new_read_pos = read_pos + to_read;
+        let new_read_pos = read_pos + to_read as u64;
         unsafe {
-            (*header).read_pos.store((new_read_pos % capacity) as u32, Ordering::Release);
+            (*header).read_pos.store(new_read_pos, Ordering::Release);
         }
 
         to_read
@@ -305,9 +315,20 @@ impl Drop for ShmConsumer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, OnceLock};
+
+    static TEST_SHM_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn shm_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        TEST_SHM_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .expect("SHM test lock poisoned")
+    }
 
     #[test]
     fn test_producer_consumer_roundtrip() {
+        let _guard = shm_test_guard();
         // Clean up any stale segment
         unsafe { libc::shm_unlink(std::ffi::CString::new(SHM_NAME).unwrap().as_ptr()) };
 
@@ -335,6 +356,7 @@ mod tests {
 
     #[test]
     fn test_i16_pcm_conversion() {
+        let _guard = shm_test_guard();
         unsafe { libc::shm_unlink(std::ffi::CString::new(SHM_NAME).unwrap().as_ptr()) };
 
         let producer = ShmProducer::new().expect("Failed to create producer");
@@ -354,6 +376,29 @@ mod tests {
         assert!((out[0] - 1000.0 / i16::MAX as f32).abs() < 1e-6);
         assert!((out[1] - (-1000.0 / i16::MAX as f32)).abs() < 1e-6);
         assert!(out[2].abs() < 1e-6);
+
+        drop(producer);
+        drop(consumer);
+    }
+
+    #[test]
+    fn test_large_write_retains_newest_capacity_after_wraparound() {
+        let _guard = shm_test_guard();
+        unsafe { libc::shm_unlink(std::ffi::CString::new(SHM_NAME).unwrap().as_ptr()) };
+
+        let producer = ShmProducer::new().expect("Failed to create producer");
+
+        let samples_to_write = RING_CAPACITY_SAMPLES as usize + 128;
+        let input: Vec<f32> = (0..samples_to_write).map(|i| i as f32).collect();
+        producer.write_samples(&input);
+
+        let consumer = ShmConsumer::open().expect("Failed to open consumer");
+        let mut output = vec![0.0f32; RING_CAPACITY_SAMPLES as usize];
+        let read = consumer.read_samples(&mut output);
+
+        assert_eq!(read, RING_CAPACITY_SAMPLES as usize);
+        assert_eq!(output[0], 128.0);
+        assert_eq!(output[output.len() - 1], (samples_to_write - 1) as f32);
 
         drop(producer);
         drop(consumer);

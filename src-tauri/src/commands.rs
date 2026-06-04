@@ -1679,6 +1679,7 @@ pub async fn start_virtual_mic(
 pub async fn stop_virtual_mic(
     _state: tauri::State<'_, crate::AppState>,
 ) -> Result<VirtualMicStatus, String> {
+    crate::virtual_mic::VirtualMicHandle::stop();
     crate::network::clear_global_virtual_mic();
     Ok(VirtualMicStatus { active: false, device: String::new() })
 }
@@ -1689,11 +1690,6 @@ pub async fn get_virtual_mic_status(
 ) -> Result<VirtualMicStatus, String> {
     // Read from the global static directly
     let (active, device) = {
-        // We use network::push_to_virtual_mic's lock indirectly — just check via a helper
-        // Actually, read the static directly
-        use std::sync::atomic::Ordering;
-        // Check via network's global — simplest: just check if PcmQueue is running
-        // We need a getter. Let's use the same approach as push_to_virtual_mic
         crate::network::get_virtual_mic_info()
     };
     Ok(VirtualMicStatus { active, device })

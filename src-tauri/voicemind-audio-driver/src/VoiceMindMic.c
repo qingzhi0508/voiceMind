@@ -12,6 +12,7 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -68,8 +69,8 @@ typedef struct {
     _Atomic uint32_t version;
     _Atomic uint32_t sample_rate;
     _Atomic uint32_t channels;
-    _Atomic uint32_t write_pos;
-    _Atomic uint32_t read_pos;
+    _Atomic uint64_t write_pos;
+    _Atomic uint64_t read_pos;
     _Atomic uint32_t active;
     _Atomic uint32_t _padding;
 } ShmHeader;
@@ -80,7 +81,6 @@ static const size_t kTotalShmSize = sizeof(ShmHeader) + kRingBytes;
 
 // ─── Audio Constants ──────────────────────────────────────────────────────
 
-static const AudioObjectID kPluginObjectID    = kAudioObjectPlugInObject; // must be 1
 static const AudioObjectID kDeviceObjectID    = 2;
 static const AudioObjectID kStreamObjectID    = 3;
 static const Float64       kSampleRate        = 48000.0;
@@ -96,6 +96,60 @@ static Boolean gIORunning   = false;
 // SHM state — protected by gMutex for open/close, lock-free atomics for reads
 static void* gShmPtr = NULL;
 static int   gShmFd  = -1;
+
+#define kMaxClientCursors 32
+typedef struct {
+    UInt32 client_id;
+    Boolean active;
+    uint64_t read_pos;
+} ClientCursor;
+
+static pthread_mutex_t gClientCursorMutex = PTHREAD_MUTEX_INITIALIZER;
+static ClientCursor gClientCursors[kMaxClientCursors];
+
+static uint64_t current_write_pos(void) {
+    void* shm = gShmPtr;
+    if (shm == NULL) return 0;
+    ShmHeader* header = (ShmHeader*)shm;
+    return atomic_load_explicit(&header->write_pos, memory_order_acquire);
+}
+
+static ClientCursor* get_or_create_client_cursor(UInt32 client_id, uint64_t initial_read_pos) {
+    ClientCursor* free_slot = NULL;
+
+    pthread_mutex_lock(&gClientCursorMutex);
+    for (size_t i = 0; i < kMaxClientCursors; i++) {
+        if (gClientCursors[i].active && gClientCursors[i].client_id == client_id) {
+            pthread_mutex_unlock(&gClientCursorMutex);
+            return &gClientCursors[i];
+        }
+        if (!gClientCursors[i].active && free_slot == NULL) {
+            free_slot = &gClientCursors[i];
+        }
+    }
+
+    if (free_slot != NULL) {
+        free_slot->client_id = client_id;
+        free_slot->active = true;
+        free_slot->read_pos = initial_read_pos;
+        pthread_mutex_unlock(&gClientCursorMutex);
+        return free_slot;
+    }
+
+    pthread_mutex_unlock(&gClientCursorMutex);
+    return NULL;
+}
+
+static void remove_client_cursor(UInt32 client_id) {
+    pthread_mutex_lock(&gClientCursorMutex);
+    for (size_t i = 0; i < kMaxClientCursors; i++) {
+        if (gClientCursors[i].active && gClientCursors[i].client_id == client_id) {
+            gClientCursors[i].active = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&gClientCursorMutex);
+}
 
 // ─── SHM Operations ──────────────────────────────────────────────────────
 
@@ -134,6 +188,7 @@ static Boolean open_shm(void) {
 
     gShmPtr = ptr;
     gShmFd  = fd;
+    VMM_LOG("open_shm: connected");
     pthread_mutex_unlock(&gMutex);
     return true;
 }
@@ -151,32 +206,34 @@ static void close_shm(void) {
     pthread_mutex_unlock(&gMutex);
 }
 
-static size_t read_samples(Float32* out, size_t requested) {
+static size_t read_samples(Float32* out, size_t requested, UInt32 client_id) {
     void* shm = gShmPtr;
     if (shm == NULL) return 0;
 
     ShmHeader*     header = (ShmHeader*)shm;
     const Float32* ring   = (const Float32*)((uint8_t*)shm + kHeaderSize);
 
-    uint32_t read_pos  = atomic_load_explicit(&header->read_pos,  memory_order_acquire);
-    uint32_t write_pos = atomic_load_explicit(&header->write_pos, memory_order_acquire);
+    uint64_t write_pos = atomic_load_explicit(&header->write_pos, memory_order_acquire);
+    ClientCursor* cursor = get_or_create_client_cursor(client_id, write_pos);
+    if (cursor == NULL) return 0;
 
-    uint32_t available;
-    if (write_pos >= read_pos) {
-        available = write_pos - read_pos;
-    } else {
-        available = kRingCapacitySamples - read_pos + write_pos;
+    uint64_t read_pos = cursor->read_pos;
+    uint64_t available = write_pos - read_pos;
+    if (available > kRingCapacitySamples) {
+        read_pos = write_pos - kRingCapacitySamples;
+        available = kRingCapacitySamples;
     }
 
     size_t to_read = (available < requested) ? available : requested;
-    uint32_t new_read_pos = read_pos;
+    uint64_t new_read_pos = read_pos;
 
     for (size_t i = 0; i < to_read; i++) {
-        uint32_t idx = new_read_pos % kRingCapacitySamples;
+        uint64_t idx = new_read_pos % kRingCapacitySamples;
         out[i] = ring[idx];
-        new_read_pos = (new_read_pos + 1) % kRingCapacitySamples;
+        new_read_pos++;
     }
 
+    cursor->read_pos = new_read_pos;
     atomic_store_explicit(&header->read_pos, new_read_pos, memory_order_release);
     return to_read;
 }
@@ -256,8 +313,7 @@ static OSStatus VMM_Initialize(AudioServerPlugInDriverRef inDriver, AudioServerP
     gInitialized = true;
     // Lazy SHM open — non-RT thread, blocking OK
     // If app not running yet, silently succeed
-    Boolean shmOk = open_shm();
-    VMM_LOG("Initialize: SHM open result = %d", shmOk);
+    open_shm();
     return kAudioHardwareNoError;
 }
 
@@ -272,12 +328,18 @@ static OSStatus VMM_DestroyDevice(AudioServerPlugInDriverRef inDriver, AudioObje
 }
 
 static OSStatus VMM_AddDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo) {
-    (void)inDriver; (void)inDeviceObjectID; (void)inClientInfo;
+    (void)inDriver; (void)inDeviceObjectID;
+    if (inClientInfo != NULL) {
+        get_or_create_client_cursor(inClientInfo->mClientID, current_write_pos());
+    }
     return kAudioHardwareNoError;
 }
 
 static OSStatus VMM_RemoveDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo) {
-    (void)inDriver; (void)inDeviceObjectID; (void)inClientInfo;
+    (void)inDriver; (void)inDeviceObjectID;
+    if (inClientInfo != NULL) {
+        remove_client_cursor(inClientInfo->mClientID);
+    }
     return kAudioHardwareNoError;
 }
 
@@ -352,14 +414,18 @@ static OSStatus VMM_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver, Aud
                 case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:*outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
                 case kAudioDevicePropertyNominalSampleRate:             *outDataSize = sizeof(Float64); return kAudioHardwareNoError;
                 case kAudioDevicePropertyAvailableNominalSampleRates:   *outDataSize = sizeof(AudioValueRange); return kAudioHardwareNoError;
-                case kAudioDevicePropertyStreams:                       *outDataSize = sizeof(AudioObjectID); return kAudioHardwareNoError;
+                case kAudioDevicePropertyStreams:
+                    *outDataSize = (inAddress->mScope == kAudioObjectPropertyScopeOutput) ? 0 : sizeof(AudioObjectID);
+                    return kAudioHardwareNoError;
                 case kAudioDevicePropertySafetyOffset:                  *outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
                 case kAudioDevicePropertyBufferFrameSize:               *outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
                 case kAudioDevicePropertyBufferFrameSizeRange:          *outDataSize = sizeof(AudioValueRange); return kAudioHardwareNoError;
                 case kAudioDevicePropertyUsesVariableBufferFrameSizes:  *outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
                 case kAudioDevicePropertyLatency:                       *outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
                 case kAudioDevicePropertyStreamConfiguration: {
-                    *outDataSize = offsetof(AudioBufferList, mBuffers[0]) + sizeof(AudioBuffer);
+                    *outDataSize = (inAddress->mScope == kAudioObjectPropertyScopeOutput)
+                        ? offsetof(AudioBufferList, mBuffers[0])
+                        : offsetof(AudioBufferList, mBuffers[0]) + sizeof(AudioBuffer);
                     return kAudioHardwareNoError;
                 }
                 case kAudioDevicePropertyPreferredChannelLayout:        *outDataSize = offsetof(AudioChannelLayout, mChannelDescriptions[0]); return kAudioHardwareNoError;
@@ -493,10 +559,19 @@ static OSStatus VMM_GetPropertyData(AudioServerPlugInDriverRef inDriver, AudioOb
                     *str = CFSTR("VoiceMind");
                     return kAudioHardwareNoError;
                 }
-                case kAudioObjectPropertyOwnedObjects:
-                case kAudioDevicePropertyStreams: {
+                case kAudioObjectPropertyOwnedObjects: {
                     AudioObjectID* ids = (AudioObjectID*)outData;
                     ids[0] = kStreamObjectID;
+                    return kAudioHardwareNoError;
+                }
+                case kAudioDevicePropertyStreams: {
+                    if (inAddress->mScope == kAudioObjectPropertyScopeOutput) {
+                        *outDataSize = 0;
+                        return kAudioHardwareNoError;
+                    }
+                    AudioObjectID* ids = (AudioObjectID*)outData;
+                    ids[0] = kStreamObjectID;
+                    *outDataSize = sizeof(AudioObjectID);
                     return kAudioHardwareNoError;
                 }
                 case kAudioObjectPropertyControlList: {
@@ -587,10 +662,16 @@ static OSStatus VMM_GetPropertyData(AudioServerPlugInDriverRef inDriver, AudioOb
                 }
                 case kAudioDevicePropertyStreamConfiguration: {
                     AudioBufferList* abl = (AudioBufferList*)outData;
+                    if (inAddress->mScope == kAudioObjectPropertyScopeOutput) {
+                        abl->mNumberBuffers = 0;
+                        *outDataSize = offsetof(AudioBufferList, mBuffers[0]);
+                        return kAudioHardwareNoError;
+                    }
                     abl->mNumberBuffers = 1;
                     abl->mBuffers[0].mNumberChannels = 1;
                     abl->mBuffers[0].mDataByteSize = kBufferSize * sizeof(Float32);
                     abl->mBuffers[0].mData = NULL;
+                    *outDataSize = offsetof(AudioBufferList, mBuffers[0]) + sizeof(AudioBuffer);
                     return kAudioHardwareNoError;
                 }
                 case kAudioDevicePropertyPreferredChannelLayout: {
@@ -704,25 +785,46 @@ static OSStatus VMM_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID i
 static OSStatus VMM_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID) {
     (void)inDriver; (void)inDeviceObjectID; (void)inClientID;
     gIORunning = false;
+    close_shm();
     return kAudioHardwareNoError;
 }
 
 static OSStatus VMM_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, Float64* outSampleTime, UInt64* outHostTime, UInt64* outSeed) {
     (void)inDriver; (void)inDeviceObjectID; (void)inClientID;
-    static Float64 sSampleTime = 0.0;
-    static UInt64  sSeed = 0;
-    *outSampleTime = sSampleTime;
-    sSampleTime += kBufferSize;
-    *outHostTime = mach_absolute_time();
-    *outSeed = sSeed;
-    sSeed++;
+    static pthread_mutex_t sTimestampMutex = PTHREAD_MUTEX_INITIALIZER;
+    static Boolean sTimestampInitialized = false;
+    static UInt64 sAnchorHostTime = 0;
+    static Float64 sAnchorSampleTime = 0.0;
+    static Float64 sHostTicksPerFrame = 0.0;
+
+    pthread_mutex_lock(&sTimestampMutex);
+    if (!sTimestampInitialized) {
+        mach_timebase_info_data_t timebase;
+        mach_timebase_info(&timebase);
+        double ticks_per_second = (double)timebase.denom * 1000000000.0 / (double)timebase.numer;
+        sHostTicksPerFrame = ticks_per_second / kSampleRate;
+        sAnchorHostTime = mach_absolute_time();
+        sTimestampInitialized = true;
+    }
+
+    UInt64 host_time = mach_absolute_time();
+    UInt64 elapsed_host_ticks = host_time - sAnchorHostTime;
+    Float64 elapsed_frames = (sHostTicksPerFrame > 0.0)
+        ? ((Float64)elapsed_host_ticks / sHostTicksPerFrame)
+        : 0.0;
+
+    *outSampleTime = sAnchorSampleTime + elapsed_frames;
+    *outHostTime = host_time;
+    *outSeed = 1;
+    pthread_mutex_unlock(&sTimestampMutex);
     return kAudioHardwareNoError;
 }
 
 static OSStatus VMM_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, UInt32 inOperationID, Boolean* outWillDo, Boolean* outWillDoInPlace) {
-    (void)inDriver; (void)inDeviceObjectID; (void)inClientID; (void)inOperationID;
-    *outWillDo = true;
-    *outWillDoInPlace = true;
+    (void)inDriver; (void)inDeviceObjectID; (void)inClientID;
+    *outWillDo = (inOperationID == kAudioServerPlugInIOOperationReadInput);
+    *outWillDoInPlace = *outWillDo;
+    VMM_LOG("WillDoIOOperation: op='%.4s' will=%d", (char*)&inOperationID, *outWillDo);
     return kAudioHardwareNoError;
 }
 
@@ -734,7 +836,11 @@ static OSStatus VMM_BeginIOOperation(AudioServerPlugInDriverRef inDriver, AudioO
 
 static OSStatus VMM_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer) {
     (void)inDriver; (void)inDeviceObjectID; (void)inStreamObjectID; (void)inClientID;
-    (void)inOperationID; (void)inIOBufferFrameSize; (void)inIOCycleInfo; (void)ioSecondaryBuffer;
+    (void)inIOCycleInfo; (void)ioSecondaryBuffer;
+
+    if (inOperationID != kAudioServerPlugInIOOperationReadInput) {
+        return kAudioHardwareNoError;
+    }
 
     if (!ioMainBuffer) return kAudioHardwareNoError;
 
@@ -743,6 +849,11 @@ static OSStatus VMM_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObje
 
     // If SHM not connected, output silence
     if (gShmPtr == NULL) {
+        open_shm();
+    }
+
+    if (gShmPtr == NULL) {
+        VMM_LOG("DoIOOperation: no SHM, frames=%u", inIOBufferFrameSize);
         memset(buffer, 0, totalFrames * sizeof(Float32));
         return kAudioHardwareNoError;
     }
@@ -751,12 +862,16 @@ static OSStatus VMM_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObje
     ShmHeader* header = (ShmHeader*)gShmPtr;
     uint32_t active = atomic_load_explicit(&header->active, memory_order_acquire);
     if (active != 1) {
+        VMM_LOG("DoIOOperation: inactive producer, frames=%u", inIOBufferFrameSize);
         memset(buffer, 0, totalFrames * sizeof(Float32));
         return kAudioHardwareNoError;
     }
 
     // Read samples from ring buffer
-    size_t read = read_samples(buffer, totalFrames);
+    size_t read = read_samples(buffer, totalFrames, inClientID);
+    if (read > 0) {
+        VMM_LOG("DoIOOperation: read=%zu frames=%u first=%f", read, inIOBufferFrameSize, buffer[0]);
+    }
 
     // Fill remaining with silence
     if (read < totalFrames) {

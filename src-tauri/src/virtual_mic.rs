@@ -86,6 +86,12 @@ impl VirtualMicHandle {
         &self.queue
     }
 
+    /// Stop the active virtual microphone output, if any.
+    pub fn stop() {
+        #[cfg(target_os = "macos")]
+        clear_global_handle();
+    }
+
     /// Start the virtual microphone output.
     ///
     /// **Windows**: Spawns a cpal audio thread outputting to a virtual cable.
@@ -179,6 +185,13 @@ static GLOBAL_HANDLE: RwLock<Option<VirtualMicHandle>> = RwLock::new(None);
 fn set_global_handle(handle: VirtualMicHandle) {
     if let Ok(mut guard) = GLOBAL_HANDLE.write() {
         *guard = Some(handle);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn clear_global_handle() {
+    if let Ok(mut guard) = GLOBAL_HANDLE.write() {
+        *guard = None;
     }
 }
 
@@ -495,4 +508,20 @@ pub fn list_devices() -> Result<Vec<String>, String> {
         }
     }
     Ok(names)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_clears_global_handle_and_marks_queue_stopped() {
+        let queue = VirtualMicHandle::start("").expect("start macOS virtual mic");
+        assert!(queue.is_running());
+
+        VirtualMicHandle::stop();
+
+        assert!(!queue.is_running());
+        assert!(GLOBAL_HANDLE.read().expect("global handle lock").is_none());
+    }
 }

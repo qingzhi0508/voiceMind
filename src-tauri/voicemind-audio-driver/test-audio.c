@@ -4,7 +4,7 @@
 // Part 2: Reads from VoiceMind Mic via CoreAudio and verifies audio is present
 //
 // Build: cc -arch arm64 -framework CoreAudio -framework CoreFoundation -o test-audio test-audio.c
-// Run:   ./test-audio
+// Run:   ./test-audio produce | consume | e2e
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,11 +32,40 @@ typedef struct {
     _Atomic uint32_t version;
     _Atomic uint32_t rate;
     _Atomic uint32_t channels;
-    _Atomic uint32_t write_pos;
-    _Atomic uint32_t read_pos;
+    _Atomic uint64_t write_pos;
+    _Atomic uint64_t read_pos;
     _Atomic uint32_t active;
     _Atomic uint32_t _pad;
 } ShmHeader;
+
+static void print_shm_state(const char *label) {
+    size_t total_size = sizeof(ShmHeader) + RING_CAP * sizeof(float);
+    int fd = shm_open(SHM_NAME, O_RDWR, 0666);
+    if (fd < 0) {
+        printf("SHM[%s]: not openable\n", label);
+        return;
+    }
+    void *ptr = mmap(NULL, total_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (ptr == MAP_FAILED) {
+        printf("SHM[%s]: mmap failed\n", label);
+        return;
+    }
+
+    ShmHeader *hdr = (ShmHeader *)ptr;
+    uint32_t magic = atomic_load_explicit(&hdr->magic, memory_order_acquire);
+    uint64_t wp = atomic_load_explicit(&hdr->write_pos, memory_order_acquire);
+    uint64_t rp = atomic_load_explicit(&hdr->read_pos, memory_order_acquire);
+    uint32_t active = atomic_load_explicit(&hdr->active, memory_order_acquire);
+    printf("SHM[%s]: magic=0x%08x active=%u write=%llu read=%llu available=%llu\n",
+           label,
+           magic,
+           active,
+           (unsigned long long)wp,
+           (unsigned long long)rp,
+           (unsigned long long)(wp - rp));
+    munmap(ptr, total_size);
+}
 
 // ─── Part 1: Producer ─────────────────────────────────────────────────────
 
@@ -74,9 +103,10 @@ static int produce_sine_wave(float duration_sec) {
     printf("Writing %u samples (%.1fs)...\n", total_samples, duration_sec);
 
     while (written < total_samples) {
-        uint32_t wp = atomic_load_explicit(&hdr->write_pos, memory_order_acquire);
-        uint32_t rp = atomic_load_explicit(&hdr->read_pos, memory_order_acquire);
-        uint32_t avail = RING_CAP - (wp - rp); // space available
+        uint64_t wp = atomic_load_explicit(&hdr->write_pos, memory_order_acquire);
+        uint64_t rp = atomic_load_explicit(&hdr->read_pos, memory_order_acquire);
+        uint64_t used = wp - rp;
+        uint32_t avail = used >= RING_CAP ? 0 : (uint32_t)(RING_CAP - used); // space available
 
         if (avail == 0) {
             usleep(1000); // wait 1ms for consumer to read
@@ -103,9 +133,10 @@ static int produce_sine_wave(float duration_sec) {
 
     // Keep writing silence to keep SHM active
     while (1) {
-        uint32_t wp = atomic_load_explicit(&hdr->write_pos, memory_order_acquire);
-        uint32_t rp = atomic_load_explicit(&hdr->read_pos, memory_order_acquire);
-        uint32_t avail = RING_CAP - (wp - rp);
+        uint64_t wp = atomic_load_explicit(&hdr->write_pos, memory_order_acquire);
+        uint64_t rp = atomic_load_explicit(&hdr->read_pos, memory_order_acquire);
+        uint64_t used = wp - rp;
+        uint32_t avail = used >= RING_CAP ? 0 : (uint32_t)(RING_CAP - used);
         if (avail > 0) {
             uint32_t chunk = avail > 4800 ? 4800 : avail;
             for (uint32_t i = 0; i < chunk; i++) {
@@ -158,13 +189,100 @@ static AudioDeviceID find_voicemind_mic(void) {
         CFRelease(name);
         if (!ok) continue;
 
-        if (strstr(buf, "VoiceMind")) {
+        CFStringRef uid = NULL;
+        char uid_buf[256] = {0};
+        AudioObjectPropertyAddress uidAddr = {
+            kAudioDevicePropertyDeviceUID,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 uidSize = sizeof(uid);
+        if (AudioObjectGetPropertyData(devs[i], &uidAddr, 0, NULL, &uidSize, &uid) == noErr && uid != NULL) {
+            CFStringGetCString(uid, uid_buf, sizeof(uid_buf), kCFStringEncodingUTF8);
+            CFRelease(uid);
+        }
+
+        if (strstr(buf, "VoiceMind") || strstr(uid_buf, "voicemind")) {
             found = devs[i];
-            printf("Found VoiceMind Mic: device ID %u, name: %s\n", devs[i], buf);
+            printf("Found VoiceMind Mic: device ID %u, name: %s, uid: %s\n", devs[i], buf, uid_buf);
         }
     }
     free(devs);
     return found;
+}
+
+static int list_audio_devices(void) {
+    AudioObjectPropertyAddress addr = {
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    UInt32 size = 0;
+    OSStatus err = AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &addr, 0, NULL, &size);
+    if (err) {
+        printf("AudioObjectGetPropertyDataSize(devices) failed: %d\n", err);
+        return -1;
+    }
+
+    AudioDeviceID *devs = malloc(size);
+    UInt32 count = size / sizeof(AudioDeviceID);
+    err = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, devs);
+    if (err) {
+        printf("AudioObjectGetPropertyData(devices) failed: %d\n", err);
+        free(devs);
+        return -1;
+    }
+
+    printf("Audio devices: %u\n", count);
+    for (UInt32 i = 0; i < count; i++) {
+        CFStringRef name = NULL;
+        char name_buf[256] = {0};
+        AudioObjectPropertyAddress nameAddr = {
+            kAudioObjectPropertyName,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 nameSize = sizeof(name);
+        if (AudioObjectGetPropertyData(devs[i], &nameAddr, 0, NULL, &nameSize, &name) == noErr && name != NULL) {
+            CFStringGetCString(name, name_buf, sizeof(name_buf), kCFStringEncodingUTF8);
+            CFRelease(name);
+        }
+
+        CFStringRef uid = NULL;
+        char uid_buf[256] = {0};
+        AudioObjectPropertyAddress uidAddr = {
+            kAudioDevicePropertyDeviceUID,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 uidSize = sizeof(uid);
+        if (AudioObjectGetPropertyData(devs[i], &uidAddr, 0, NULL, &uidSize, &uid) == noErr && uid != NULL) {
+            CFStringGetCString(uid, uid_buf, sizeof(uid_buf), kCFStringEncodingUTF8);
+            CFRelease(uid);
+        }
+
+        UInt32 input_channels = 0;
+        AudioObjectPropertyAddress streamConfigAddr = {
+            kAudioDevicePropertyStreamConfiguration,
+            kAudioDevicePropertyScopeInput,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 configSize = 0;
+        if (AudioObjectGetPropertyDataSize(devs[i], &streamConfigAddr, 0, NULL, &configSize) == noErr && configSize > 0) {
+            AudioBufferList *abl = malloc(configSize);
+            if (AudioObjectGetPropertyData(devs[i], &streamConfigAddr, 0, NULL, &configSize, abl) == noErr) {
+                for (UInt32 b = 0; b < abl->mNumberBuffers; b++) {
+                    input_channels += abl->mBuffers[b].mNumberChannels;
+                }
+            }
+            free(abl);
+        }
+
+        printf("  id=%u input_ch=%u name=\"%s\" uid=\"%s\"\n", devs[i], input_channels, name_buf, uid_buf);
+    }
+
+    free(devs);
+    return 0;
 }
 
 typedef struct {
@@ -348,16 +466,39 @@ static int consume_and_verify(float duration_sec) {
 
 // ─── Main ──────────────────────────────────────────────────────────────────
 
+static void print_usage(const char *argv0) {
+    printf("Usage: %s [produce|consume|record|e2e|list]\n", argv0);
+    printf("  produce  Write a 440Hz sine wave to VoiceMind SHM until interrupted\n");
+    printf("  consume  Record from the installed VoiceMind Mic and verify signal\n");
+    printf("  e2e      Fork producer, record from VoiceMind Mic, then clean up SHM\n");
+    printf("  list     Print CoreAudio devices with input channel counts and UIDs\n");
+    printf("  record   Alias for consume\n");
+}
+
 int main(int argc, char *argv[]) {
     printf("VoiceMind Mic — End-to-End Audio Test\n");
     printf("======================================\n\n");
 
-    if (argc > 1 && strcmp(argv[1], "record") == 0) {
+    if (argc > 1 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+        print_usage(argv[0]);
+        return 0;
+    }
+
+    if (argc > 1 && (strcmp(argv[1], "consume") == 0 || strcmp(argv[1], "record") == 0)) {
         return consume_and_verify(2.0f);
+    }
+
+    if (argc > 1 && strcmp(argv[1], "list") == 0) {
+        return list_audio_devices();
     }
 
     if (argc > 1 && strcmp(argv[1], "produce") == 0) {
         return produce_sine_wave(5.0f);
+    }
+
+    if (argc > 1 && strcmp(argv[1], "e2e") != 0) {
+        print_usage(argv[0]);
+        return 2;
     }
 
     // Default: fork producer, then record
@@ -373,8 +514,10 @@ int main(int argc, char *argv[]) {
     // Parent: wait for producer to start
     printf("Producer started (PID %d), waiting 500ms for SHM...\n", pid);
     usleep(500000);
+    print_shm_state("before-consume");
 
     int result = consume_and_verify(2.0f);
+    print_shm_state("after-consume");
 
     // Kill producer
     kill(pid, SIGTERM);
