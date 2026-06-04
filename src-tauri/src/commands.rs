@@ -1087,8 +1087,14 @@ if ($recognizers -and $recognizers.Count -gt 0) { Write-Output "true" } else { W
             .creation_flags(0x08000000)
             .output()
             .map_err(|e| format!("PowerShell check failed: {}", e))?;
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Ok(text == "true")
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let exit_code = output.status.code().unwrap_or(-1);
+        tracing::info!(
+            "check_local_asr: stdout={:?}, stderr={:?}, exit_code={}",
+            stdout, stderr, exit_code
+        );
+        Ok(stdout == "true")
     }
     #[cfg(target_os = "macos")]
     { Ok(true) }
