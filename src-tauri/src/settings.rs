@@ -53,6 +53,8 @@ pub struct Settings {
     pub virtual_mic: VirtualMicSettings,
     #[serde(default)]
     pub third_party_asr: ThirdPartyAsrSettings,
+    #[serde(default)]
+    pub data_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +177,7 @@ impl Default for Settings {
             onboarding_completed: false,
             virtual_mic: VirtualMicSettings::default(),
             third_party_asr: ThirdPartyAsrSettings::default(),
+            data_dir: None,
         }
     }
 }
@@ -263,4 +266,61 @@ impl SettingsStore {
         self.settings.hotkey = hotkey;
         self.save()
     }
+
+    /// Returns the default data directory (always under LOCALAPPDATA).
+    pub fn default_data_dir() -> std::path::PathBuf {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("VoiceMind")
+    }
+
+    /// Returns the configured data directory, or the default if none is set.
+    pub fn get_data_dir(&self) -> std::path::PathBuf {
+        if let Some(ref dir) = self.settings.data_dir {
+            if !dir.is_empty() {
+                let path = std::path::PathBuf::from(dir);
+                let _ = std::fs::create_dir_all(&path);
+                return path;
+            }
+        }
+        Self::default_data_dir()
+    }
+
+    /// Validates and sets a custom data directory.
+    pub fn set_data_dir(&mut self, dir: Option<String>) -> Result<(), String> {
+        if let Some(ref d) = dir {
+            if !d.is_empty() {
+                let path = std::path::PathBuf::from(d);
+                std::fs::create_dir_all(&path)
+                    .map_err(|e| format!("Cannot create directory: {}", e))?;
+                let test_file = path.join(".voicemind_write_test");
+                std::fs::write(&test_file, b"test")
+                    .map_err(|e| format!("Directory is not writable: {}", e))?;
+                let _ = std::fs::remove_file(&test_file);
+            }
+        }
+        tracing::info!("data_dir changing to: {:?}", dir);
+        self.settings.data_dir = dir;
+        self.save()
+    }
+}
+
+/// Read the data_dir from the settings file on disk without requiring a live SettingsStore.
+/// Used during early initialization before AppState is fully constructed.
+pub fn read_data_dir_from_disk() -> std::path::PathBuf {
+    let settings_path = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("VoiceMind")
+        .join("settings.json");
+
+    if let Ok(data) = std::fs::read_to_string(&settings_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&data) {
+            if let Some(dir) = val.get("data_dir").and_then(|v| v.as_str()) {
+                if !dir.is_empty() {
+                    return std::path::PathBuf::from(dir);
+                }
+            }
+        }
+    }
+    SettingsStore::default_data_dir()
 }

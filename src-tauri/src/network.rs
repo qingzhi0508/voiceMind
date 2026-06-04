@@ -2160,15 +2160,13 @@ fn save_history_audio_file(
     sample_rate: u32,
     channels: u32,
     session_id: &str,
+    data_dir: &std::path::Path,
 ) -> Option<SavedHistoryAudio> {
     if audio_data.is_empty() {
         return None;
     }
 
-    let base_dir = dirs::data_local_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("VoiceMind")
-        .join("audio_records");
+    let base_dir = data_dir.join("audio_records");
 
     if let Err(error) = std::fs::create_dir_all(&base_dir) {
         warn!("Failed to create audio history directory: {}", error);
@@ -2273,7 +2271,12 @@ async fn handle_audio_end(
         return Ok(());
     }
 
-    let history_audio = save_history_audio_file(&audio_data, sample_rate, channels, &session_id);
+    let data_dir = {
+        let store = settings_store.lock().await;
+        store.get_data_dir()
+    };
+
+    let history_audio = save_history_audio_file(&audio_data, sample_rate, channels, &session_id, &data_dir);
     let history_audio_path = history_audio.as_ref().map(|audio| audio.path.clone());
     let history_audio_bytes = history_audio.as_ref().map(|audio| audio.bytes);
     let audio_duration_ms = if sample_rate > 0 && channels > 0 {

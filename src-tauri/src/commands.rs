@@ -1153,6 +1153,41 @@ pub fn get_version(app: tauri::AppHandle) -> String {
 }
 
 #[tauri::command]
+pub async fn get_data_dir(state: State<'_, AppState>) -> Result<String, String> {
+    let store = state.settings_store.lock().await;
+    let dir = store.get_data_dir();
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn set_data_dir(state: State<'_, AppState>, dir: Option<String>) -> Result<(), String> {
+    {
+        let mut store = state.settings_store.lock().await;
+        store.set_data_dir(dir)?;
+    }
+
+    let new_data_dir = {
+        let store = state.settings_store.lock().await;
+        store.get_data_dir()
+    };
+
+    // Update pairing manager path
+    {
+        let mut pm = state.pairing_manager.lock().await;
+        pm.update_data_dir(&new_data_dir);
+    }
+
+    // Re-initialize history store with new path
+    {
+        let mut hs = state.history_store.lock().await;
+        *hs = crate::speech::HistoryStore::new(&new_data_dir);
+    }
+
+    tracing::info!("Data directory changed to: {:?}", new_data_dir);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn test_asr_connection(state: State<'_, AppState>) -> Result<String, String> {
     let provider_guard = state.asr_provider.lock().await;
     match provider_guard.as_ref() {

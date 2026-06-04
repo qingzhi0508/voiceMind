@@ -61,8 +61,8 @@ pub struct HistoryStore {
 }
 
 impl HistoryStore {
-    pub fn new() -> Self {
-        let storage_path = std::path::PathBuf::from(".").join("history.json");
+    pub fn new(data_dir: &std::path::Path) -> Self {
+        let storage_path = data_dir.join("history.json");
 
         let mut store = Self {
             records: Vec::new(),

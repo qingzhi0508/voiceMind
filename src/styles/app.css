@@ -949,6 +949,11 @@
   gap: 12px;
 }
 .config-banner[hidden] { display: none !important; }
+.data-dir-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
 .voice-title {
   margin: 0;
 }

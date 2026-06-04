@@ -191,6 +191,7 @@ fn main() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             info!("Setting up VoiceMind...");
@@ -198,11 +199,12 @@ fn main() {
             // Create temporary settings for initialization
             let init_settings = settings::SettingsStore::new().get();
             let hostname = get_hostname();
+            let data_dir = settings::read_data_dir_from_disk();
 
             let state = AppState {
-                pairing_manager: Arc::new(Mutex::new(pairing::PairingManager::new())),
+                pairing_manager: Arc::new(Mutex::new(pairing::PairingManager::new(&data_dir))),
                 connection_manager: Arc::new(Mutex::new(network::ConnectionManager::new())),
-                history_store: Arc::new(Mutex::new(speech::HistoryStore::new())),
+                history_store: Arc::new(Mutex::new(speech::HistoryStore::new(&data_dir))),
                 settings_store: Arc::new(Mutex::new(settings::SettingsStore::new())),
                 bonjour_service: Arc::new(Mutex::new(None)),
                 asr_provider: Arc::new(Mutex::new(None)),
@@ -450,6 +452,8 @@ fn main() {
             commands::check_local_asr,
             commands::test_asr_connection,
             commands::get_version,
+            commands::get_data_dir,
+            commands::set_data_dir,
             commands::show_overlay_window,
             commands::hide_overlay_window,
             commands::sync_overlay_window,

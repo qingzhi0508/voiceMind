@@ -33,10 +33,11 @@ pub struct PairingManager {
     paired_devices: HashMap<String, PairedDeviceData>,
     state: PairingState,
     secret_key: Option<String>,
+    data_dir: std::path::PathBuf,
 }
 
 impl PairingManager {
-    pub fn new() -> Self {
+    pub fn new(data_dir: &std::path::Path) -> Self {
         let mut manager = Self {
             port: 8765,
             paired_devices: HashMap::new(),
@@ -50,9 +51,16 @@ impl PairingManager {
                 pending_device_name: None,
             },
             secret_key: None,
+            data_dir: data_dir.to_path_buf(),
         };
         manager.load_paired_devices();
         manager
+    }
+
+    /// Update data directory and reload paired devices from the new location.
+    pub fn update_data_dir(&mut self, new_dir: &std::path::Path) {
+        self.data_dir = new_dir.to_path_buf();
+        self.load_paired_devices();
     }
 
     /// Generate a new 6-digit pairing code with 120-second validity
@@ -225,7 +233,7 @@ impl PairingManager {
             "Device paired successfully: {} ({}) -> {}",
             device_name,
             device_id,
-            Self::get_storage_path().display()
+            self.get_storage_path().display()
         );
         secret_key
     }
@@ -355,15 +363,12 @@ impl PairingManager {
         self.secret_key.clone()
     }
 
-    fn get_storage_path() -> std::path::PathBuf {
-        dirs::data_local_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("VoiceMind")
-            .join("paired_devices.json")
+    fn get_storage_path(&self) -> std::path::PathBuf {
+        self.data_dir.join("paired_devices.json")
     }
 
     fn load_paired_devices(&mut self) {
-        let path = Self::get_storage_path();
+        let path = self.get_storage_path();
         tracing::info!("Loading paired devices from {}", path.display());
         if let Ok(data) = std::fs::read_to_string(&path) {
             if let Ok(devices) = serde_json::from_str::<HashMap<String, PairedDeviceData>>(&data) {
@@ -374,7 +379,7 @@ impl PairingManager {
     }
 
     fn save_paired_devices(&self) {
-        let path = Self::get_storage_path();
+        let path = self.get_storage_path();
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -386,7 +391,9 @@ impl PairingManager {
 
 impl Default for PairingManager {
     fn default() -> Self {
-        Self::new()
+        Self::new(&dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("VoiceMind"))
     }
 }
 

@@ -829,6 +829,11 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           await selectAsrEngine(getPreferredEngine(), { silent: true });
         }
         if (s.theme) applyTheme(s.theme);
+        // Load data directory
+        try {
+          const currentDataDir = await invoke("get_data_dir");
+          document.getElementById("setting-data-dir").value = currentDataDir;
+        } catch (e) { console.error("load data dir:", e); }
         // Load Qwen3 status
         await loadQwen3Status();
         await loadQwen3OnnxStatus();
@@ -1539,6 +1544,39 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         await invoke("open_accessibility_settings");
       } catch (e) {
         toast(`\u6253\u5f00\u5931\u8d25: ${e}`);
+      }
+    });
+
+    // Data directory browse button
+    document.getElementById("btn-browse-data-dir").addEventListener("click", async () => {
+      if (!state.isTauri) { toast(t("settings.dataDirUpdated")); return; }
+      try {
+        const selected = await window.__TAURI__.dialog.open({
+          directory: true,
+          multiple: false,
+          title: t("settings.dataDir"),
+        });
+        if (selected) {
+          const dir = typeof selected === "string" ? selected : selected;
+          document.getElementById("setting-data-dir").value = dir;
+          await invoke("set_data_dir", { dir });
+          toast(t("settings.dataDirUpdated"));
+        }
+      } catch (e) {
+        toast(`选择目录失败: ${e}`);
+      }
+    });
+
+    // Data directory reset button
+    document.getElementById("btn-reset-data-dir").addEventListener("click", async () => {
+      if (!state.isTauri) return;
+      try {
+        await invoke("set_data_dir", { dir: null });
+        const defaultDir = await invoke("get_data_dir");
+        document.getElementById("setting-data-dir").value = defaultDir;
+        toast(t("settings.dataDirReset"));
+      } catch (e) {
+        toast(`重置失败: ${e}`);
       }
     });
 
