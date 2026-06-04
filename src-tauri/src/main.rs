@@ -312,10 +312,19 @@ fn main() {
                 info!("ASR provider initialized");
             }
 
-            // Setup system tray
-            let quit_item = MenuItem::with_id(app, "quit", "Quit VoiceMind", true, None::<&str>)?;
-            let show_item = MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
-            let pair_item = MenuItem::with_id(app, "pair", "Start Pairing", true, None::<&str>)?;
+            // Setup system tray (locale-aware labels)
+            let is_zh = sys_locale::get_locale()
+                .map(|l| l.to_lowercase().starts_with("zh"))
+                .unwrap_or(false);
+
+            let quit_text = if is_zh { "退出 VoiceMind" } else { "Quit VoiceMind" };
+            let show_text = if is_zh { "显示窗口" } else { "Show Window" };
+            let pair_text = if is_zh { "开始配对" } else { "Start Pairing" };
+            let tooltip_text = if is_zh { "VoiceMind - iPhone 无线麦克风" } else { "VoiceMind - iPhone as Microphone" };
+
+            let quit_item = MenuItem::with_id(app, "quit", quit_text, true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", show_text, true, None::<&str>)?;
+            let pair_item = MenuItem::with_id(app, "pair", pair_text, true, None::<&str>)?;
 
             let menu = Menu::with_items(app, &[&show_item, &pair_item, &quit_item])?;
 
@@ -327,7 +336,7 @@ fn main() {
             let _tray = TrayIconBuilder::new()
                 .icon(icon)
                 .menu(&menu)
-                .tooltip("VoiceMind - iPhone as Microphone")
+                .tooltip(tooltip_text)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
                         info!("Quit requested from tray");
