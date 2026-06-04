@@ -852,6 +852,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         hotkey: state.settings && state.settings.hotkey || "",
         bonjour: state.settings && state.settings.bonjour || { enabled: true },
         theme: localStorage.getItem("voicemind_theme") || "light",
+        data_dir: state.settings && state.settings.data_dir || undefined,
         asr: {
           provider: state.settings && state.settings.asr ? state.settings.asr.provider || "" : "",
           app_id: state.settings && state.settings.asr ? state.settings.asr.app_id || "" : "",
