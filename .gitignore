@@ -1,0 +1,36 @@
+# Build outputs
+**/node_modules/
+**/src-tauri/target/
+**/src-tauri/bin/*.dll
+**/src-tauri/bin/*.exe
+**/src-tauri/gen/
+**/dist/
+**/logs/
+debug.log
+
+# Local data
+**/src-tauri/history.json
+**/src-tauri/settings.json
+
+# Claude Code
+**/.claude/
+
+# VirtualMicDriver build artifacts
+**/VirtualMicDriver/**/Debug/
+**/VirtualMicDriver/**/Release/
+**/VirtualMicDriver/**/x64/
+**/VirtualMicDriver/**/ARM64/
+**/VirtualMicDriver/**/*.log
+**/VirtualMicDriver/**/*.tlog
+
+# BridgeService build
+**/BridgeService/target/
+
+# macOS audio driver build
+**/voicemind-audio-driver/target/
+
+# OS artifacts
+.DS_Store
+.idea/
+.cache/
+Thumbs.db

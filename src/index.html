@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VoiceMind</title>
+    <link rel="icon" type="image/png" href="./assets/app-icon.png">
+    <link rel="stylesheet" href="./styles/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="nav primary">
+        <button class="nav-item active" data-page="home"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>&#x9996;&#x9875;</span></button>
+        <button class="nav-item" data-page="records"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span><span>&#x8bb0;&#x5f55;</span></button>
+        <button class="nav-item" data-page="speech"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><span>&#x8bed;&#x97f3;</span></button>
+        <button class="nav-item" data-page="permissions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span>&#x6743;&#x9650;</span></button>
+      </div>
+      <div class="nav secondary">
+        <button class="nav-item" data-page="settings"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></span><span>&#x8bbe;&#x7f6e;</span></button>
+        <button class="nav-item" data-page="data"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></svg></span><span>&#x65e5;&#x5fd7;</span></button>
+        <button class="nav-item" data-page="about"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 1 1 4.8 2.4c-.9.6-1.4 1.1-1.4 2.1"/><path d="M12 17h.01"/></svg></span><span>&#x5173;&#x4e8e;</span></button>
+      </div>
+      <div class="sidebar-status">
+        <div class="sidebar-status-top">
+          <span id="side-dot" class="dot"></span>
+          <strong id="side-title">&#x672a;&#x8fde;&#x63a5;</strong>
+        </div>
+        <p id="side-detail">&#x7b49;&#x5f85; iPhone &#x63a5;&#x5165;</p>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="canvas">
+        <div id="banner" class="banner">&#x5f53;&#x524d;&#x662f;&#x6d4f;&#x89c8;&#x5668;&#x9884;&#x89c8;&#x6a21;&#x5f0f;&#xff0c;&#x53ea;&#x663e;&#x793a;&#x9759;&#x6001;&#x9875;&#x9762;&#xff1b;&#x684c;&#x9762;&#x547d;&#x4ee4;&#x548c;&#x8fde;&#x63a5;&#x72b6;&#x6001;&#x53ea;&#x4f1a;&#x5728; Tauri &#x4e2d;&#x5de5;&#x4f5c;&#x3002;</div>
+        <!-- HOME -->
+        <section id="home" class="page active">
+          <div class="head home-head">
+            <div>
+              <h2>&#x9996;&#x9875;</h2>
+              <p>&#x8fde;&#x63a5;&#x72b6;&#x6001;&#x4e0e;&#x534f;&#x4f5c;&#x63a7;&#x5236;&#x9762;&#x677f;</p>
+            </div>
+          </div>
+          <div class="home-dashboard">
+            <div class="card hero-card">
+              <div class="hero-glow" aria-hidden="true"></div>
+              <div class="hero-top">
+                <div>
+                  <h3>&#x8fde;&#x63a5;&#x72b6;&#x6001;</h3>
+                  <p id="home-summary">&#x5c1a;&#x672a;&#x914d;&#x5bf9;&#x8bbe;&#x5907;&#x3002;&#x8bf7;&#x5237;&#x65b0;&#x4e8c;&#x7ef4;&#x7801;&#xff0c;&#x5e76;&#x7528; iPhone &#x626b;&#x7801;&#x5efa;&#x7acb;&#x8fde;&#x63a5;&#x3002;</p>
+                </div>
+                <div class="signal-radar" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+              </div>
+              <div class="grid2x2 hero-metrics">
+                <div class="mini status-mini" id="home-status-card"><div class="label">&#x72b6;&#x6001;</div><div id="home-status" class="value">&#x672a;&#x8fde;&#x63a5;</div></div>
+                <div class="mini status-mini" id="home-service-card"><div class="label">&#x670d;&#x52a1;</div><div id="home-service-status" class="value">&#x670d;&#x52a1;&#x8fd0;&#x884c;&#x4e2d;</div></div>
+                <div class="mini"><div class="label">&#x5df2;&#x914d;&#x5bf9;&#x8bbe;&#x5907;</div><div id="home-device" class="value">&#x6682;&#x65e0;</div></div>
+                <div class="mini"><div class="label">&#x670d;&#x52a1;&#x5730;&#x5740;</div><div id="home-network" class="value">&#x5f85;&#x52a0;&#x8f7d;</div></div>
+              </div>
+              <div class="toolbar">
+                <button id="btn-toggle-service" class="btn primary" type="button">&#x542f;&#x52a8;&#x670d;&#x52a1;</button>
+              </div>
+            </div>
+            <div class="card pairing-card">
+              <div class="card-title-row">
+                <h3>&#x4e8c;&#x7ef4;&#x7801;&#x914d;&#x5bf9;</h3>
+                <div class="card-actions">
+                  <span class="summary-badge blue">iPhone</span>
+                  <button id="btn-pairing" class="btn secondary compact" type="button">&#x5237;&#x65b0;&#x914d;&#x5bf9;</button>
+                </div>
+              </div>
+              <div id="qr-box" class="qr"></div>
+              <div id="pairing-code" class="code">------</div>
+              <p id="pairing-meta" class="pairing-meta">&#x670d;&#x52a1;&#x4fe1;&#x606f;&#x5f85;&#x52a0;&#x8f7d;</p>
+            </div>
+          </div>
+          <div class="card devices-card">
+            <div class="card-title-row">
+              <h3>&#x5df2;&#x914d;&#x5bf9;&#x8bbe;&#x5907;</h3>
+              <div class="card-actions">
+                <span class="summary-badge">&#x672c;&#x5730;&#x7f51;&#x7edc;</span>
+                <button id="btn-refresh-devices" class="btn secondary compact" type="button">&#x5237;&#x65b0;&#x8bbe;&#x5907;</button>
+              </div>
+            </div>
+            <div id="devices-list" class="list"></div>
+          </div>
+        </section>
+
+        <!-- RECORDS -->
+        <section id="records" class="page">
+          <div class="head"><div><h2>&#x8bb0;&#x5f55;</h2><p>&#x8bed;&#x97f3;&#x8bc6;&#x522b;&#x5386;&#x53f2;&#x8bb0;&#x5f55;</p></div></div>
+          <div class="records-panel">
+            <div class="records-toolbar">
+              <div class="records-search-wrap">
+                <input id="records-search" type="text" class="search-input" placeholder="&#x641c;&#x7d22;&#x8bb0;&#x5f55;...">
+              </div>
+              <span id="records-total-count" class="summary-badge records-count">&#x5171; 0 &#x6761;</span>
+              <div class="records-actions">
+                <button id="toggle-records-batch" class="btn secondary compact" type="button">&#x6279;&#x91cf;&#x9009;&#x62e9;</button>
+                <button id="refresh-history" class="btn secondary compact" type="button">&#x5237;&#x65b0;</button>
+                <button id="clear-history" class="btn danger compact" type="button">&#x6e05;&#x7a7a;</button>
+              </div>
+            </div>
+            <div id="records-batch-toolbar" class="batch-toolbar records-batch-toolbar" hidden>
+              <span id="records-batch-count" class="summary-badge">&#x5df2;&#x9009;&#x4e2d;: 0</span>
+              <button id="select-all-records" class="btn secondary compact" type="button">&#x5168;&#x9009;</button>
+              <button id="copy-selected-records" class="btn secondary compact" type="button">&#x6279;&#x91cf;&#x590d;&#x5236;</button>
+              <button id="delete-selected-records" class="btn danger compact" type="button">&#x6279;&#x91cf;&#x5220;&#x9664;</button>
+              <button id="cancel-records-batch" class="btn secondary compact" type="button">&#x53d6;&#x6d88;</button>
+            </div>
+            <div class="records-filter-row">
+              <span class="records-filter-label">&#x4fdd;&#x5b58;&#x65f6;&#x95f4;</span>
+              <div class="seg-picker" id="retention-picker">
+                <button class="seg" data-days="7">7 &#x5929;</button>
+                <button class="seg active" data-days="30">30 &#x5929;</button>
+                <button class="seg" data-days="100">100 &#x5929;</button>
+              </div>
+            </div>
+          </div>
+          <div id="history-list" class="history-list"></div>
+        </section>
+
+        <!-- DATA -->
+        <section id="data" class="page">
+          <div class="head"><div><h2>&#x6570;&#x636e;</h2><p>&#x8fde;&#x63a5;&#x3001;&#x914d;&#x5bf9;&#x548c;&#x8bc6;&#x522b;&#x4e8b;&#x4ef6;&#x65e5;&#x5fd7;</p></div></div>
+          <div class="search-row">
+            <div class="seg-picker" id="data-filter">
+              <button class="seg active" data-filter="all">&#x5168;&#x90e8;</button>
+              <button class="seg" data-filter="voice">&#x8bed;&#x97f3;</button>
+              <button class="seg" data-filter="pairing">&#x914d;&#x5bf9;</button>
+            </div>
+            <input id="data-search" type="text" class="search-input" placeholder="&#x641c;&#x7d22;...">
+            <button id="clear-activity" class="btn secondary" type="button">&#x6e05;&#x7a7a;</button>
+          </div>
+          <div class="summary-row">
+            <span class="summary-badge" id="data-total">&#x603b;&#x8ba1;: 0</span>
+            <span class="summary-badge green" id="data-voice">&#x8bed;&#x97f3;: 0</span>
+            <span class="summary-badge blue" id="data-pairing">&#x914d;&#x5bf9;: 0</span>
+            <span class="summary-badge red" id="data-errors">&#x9519;&#x8bef;: 0</span>
+          </div>
+          <div id="activity-list" class="list"></div>
+        </section>
+
+        <!-- SPEECH -->
+        <section id="speech" class="page">
+          <div class="speech-main" id="speech-main">
+            <div class="head"><div><h2>&#x8bed;&#x97f3;</h2><p>&#x8bed;&#x97f3;&#x8bc6;&#x522b;&#x5f15;&#x64ce;&#x9009;&#x62e9;&#x4e0e; ASR &#x914d;&#x7f6e;</p></div></div>
+            <div class="card">
+              <h3>&#x8bc6;&#x522b;&#x5f15;&#x64ce;</h3>
+              <div class="engine-list">
+                <div class="engine-row selected" data-engine="local">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">&#x7cfb;&#x7edf;&#x8bed;&#x97f3;&#x8bc6;&#x522b;</div>
+                    <div class="engine-langs">&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x65e0;&#x9700;&#x7f51;&#x7edc; &#xb7; &#x7cfb;&#x7edf;&#x5185;&#x7f6e;</div>
+                  </div>
+                  <span class="engine-status" id="engine-status-local">&#x68c0;&#x6d4b;&#x4e2d;</span>
+                  <svg class="engine-chevron placeholder" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="engine-row" data-engine="cloud">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">Volcengine ASR (&#x706b;&#x5c71;&#x5f15;&#x64ce;)</div>
+                    <div class="engine-langs">&#x4e91;&#x7aef;&#x8bc6;&#x522b; &#xb7; &#x652f;&#x6301;: zh-CN, en-US</div>
+                  </div>
+                  <button class="engine-status available" id="engine-status-cloud" type="button">&#x914d;&#x7f6e;</button>
+                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="engine-row" data-engine="qwen3_local">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">Qwen3-ASR (&#x672c;&#x5730; AI)</div>
+                    <div class="engine-langs">&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x9ad8;&#x7cbe;&#x5ea6; &#xb7; &#x652f;&#x6301; 30+ &#x8bed;&#x8a00;</div>
+                  </div>
+                  <button class="btn secondary" id="btn-download-qwen3-binary" type="button" hidden>&#x4e0b;&#x8f7d;&#x5f15;&#x64ce;</button>
+                  <button class="engine-status" id="engine-status-qwen3" type="button">&#x914d;&#x7f6e;</button>
+                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="engine-row" data-engine="third_party">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">&#x7b2c;&#x4e09;&#x65b9;&#x8bed;&#x97f3;&#x8bc6;&#x522b; (External)</div>
+                    <div class="engine-langs">&#x8f6c;&#x53d1;&#x97f3;&#x9891;&#x5230;&#x5916;&#x90e8;&#x8f6f;&#x4ef6; &#xb7; &#x865a;&#x62df;&#x9ea6;&#x514b;&#x98ce; &#xb7; &#x5feb;&#x6377;&#x952e;&#x63a7;&#x5236;</div>
+                  </div>
+                  <button class="engine-status" id="engine-status-third-party" type="button">&#x914d;&#x7f6e;</button>
+                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div id="speech-engine-hint" class="engine-hint">&#x70b9;&#x51fb;&#x5f15;&#x64ce;&#x67e5;&#x770b;&#x53ef;&#x7528;&#x72b6;&#x6001;&#x548c;&#x914d;&#x7f6e;&#x5165;&#x53e3;&#x3002;</div>
+            </div>
+          </div>
+
+          <!-- ===== Slide-out config panel ===== -->
+          <div class="config-panel-backdrop" id="config-panel-backdrop" hidden></div>
+          <div class="config-panel" id="config-panel">
+            <div class="config-panel-header">
+              <button class="config-panel-back" id="config-panel-back" type="button">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12.5 15L7.5 10L12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="config-panel-title" id="config-panel-title"></div>
+              <div class="config-panel-status" id="config-panel-status"></div>
+            </div>
+            <div class="config-panel-body" id="config-panel-body">
+
+              <!-- Volcengine ASR config -->
+              <div class="config-section" id="config-cloud" hidden>
+                <p class="config-desc">配置 Volcengine ASR 凭据后，才可切换到云端识别。<a href="https://www.volcengine.com/docs/6561/1354871?lang=zh" target="_blank" rel="noopener" class="config-link">开通配置指引</a></p>
+                <div class="form">
+                  <label>App ID<input id="setting-asr-appid" type="text"></label>
+                  <label>Access Token<input id="setting-asr-accesskey" type="text"></label>
+                  <label>Resource ID (X-Api-Resource-Id)
+                    <select id="setting-asr-resourceid">
+                      <option value="volc.bigasr.sauc.duration">BigModel 1.0 (volc.bigasr.sauc.duration)</option>
+                      <option value="volc.seedasr.sauc.duration">SeedASR 2.0 - 小时版 (volc.seedasr.sauc.duration)</option>
+                      <option value="volc.seedasr.sauc.concurrent">SeedASR 2.0 - 并发版 (volc.seedasr.sauc.concurrent)</option>
+                    </select>
+                  </label>
+                  <label>&#x8bc6;&#x522b;&#x8bed;&#x8a00;
+                    <select id="setting-asr-language">
+                      <option value="zh-CN">&#x4e2d;&#x6587;</option>
+                      <option value="en-US">English</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="toolbar">
+                  <button id="save-asr" class="btn primary" type="button">&#x4fdd;&#x5b58; ASR &#x914d;&#x7f6e;</button>
+                  <button id="test-asr-connection" class="btn secondary" type="button">&#x6d4b;&#x8bd5;&#x8fde;&#x63a5;</button>
+                  <button id="reload-settings" class="btn secondary" type="button">&#x91cd;&#x65b0;&#x52a0;&#x8f7d;</button>
+                </div>
+              </div>
+
+              <!-- Qwen3-ASR config -->
+              <div class="config-section" id="config-qwen3_local" hidden>
+                <p class="config-desc">&#x4ece; GitHub &#x4e0b;&#x8f7d;&#x6a21;&#x578b;&#x5230;&#x672c;&#x5730;&#xff0c;&#x4e0b;&#x8f7d;&#x5b8c;&#x6210;&#x540e;&#x5373;&#x53ef;&#x4f7f;&#x7528;&#x79bb;&#x7ebf;&#x8bc6;&#x522b;&#x3002;</p>
+                <div id="qwen3-model-cards" class="qwen3-model-cards">
+                  <div class="qwen3-model-card" data-model="0.6b">
+                    <div class="qwen3-model-header">
+                      <label class="qwen3-model-select">
+                        <input type="radio" name="qwen3-active-model" value="0.6b" id="qwen3-radio-0.6b">
+                        <div class="qwen3-model-name">Qwen3-ASR 0.6B</div>
+                      </label>
+                      <span class="qwen3-model-size">&#x7ea6; 1.3 GB</span>
+                    </div>
+                    <div class="qwen3-model-status" id="qwen3-status-0.6b">&#x672a;&#x4e0b;&#x8f7d;</div>
+                    <div class="qwen3-progress-bar" id="qwen3-progress-0.6b" hidden>
+                      <div class="qwen3-progress-fill"></div>
+                    </div>
+                    <div class="qwen3-progress-text" id="qwen3-progress-text-0.6b" hidden></div>
+                    <button class="btn primary qwen3-action-btn" id="qwen3-btn-0.6b" type="button">&#x4e0b;&#x8f7d;</button>
+                  </div>
+                  <div class="qwen3-model-card" data-model="1.7b">
+                    <div class="qwen3-model-header">
+                      <label class="qwen3-model-select">
+                        <input type="radio" name="qwen3-active-model" value="1.7b" id="qwen3-radio-1.7b">
+                        <div class="qwen3-model-name">Qwen3-ASR 1.7B</div>
+                      </label>
+                      <span class="qwen3-model-size">&#x7ea6; 3.5 GB</span>
+                    </div>
+                    <div class="qwen3-model-status" id="qwen3-status-1.7b">&#x672a;&#x4e0b;&#x8f7d;</div>
+                    <div class="qwen3-progress-bar" id="qwen3-progress-1.7b" hidden>
+                      <div class="qwen3-progress-fill"></div>
+                    </div>
+                    <div class="qwen3-progress-text" id="qwen3-progress-text-1.7b" hidden></div>
+                    <button class="btn primary qwen3-action-btn" id="qwen3-btn-1.7b" type="button">&#x4e0b;&#x8f7d;</button>
+                  </div>
+                </div>
+                <div class="form" style="margin-top:16px">
+                  <label>&#x8bc6;&#x522b;&#x8bed;&#x8a00;
+                    <select id="qwen3-language">
+                      <option value="auto">&#x81ea;&#x52a8;&#x68c0;&#x6d4b;</option>
+                      <option value="zh">&#x4e2d;&#x6587;</option>
+                      <option value="en">English</option>
+                      <option value="ja">&#x65e5;&#x8bed;</option>
+                      <option value="ko">&#x97e9;&#x8bed;</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="toolbar">
+                  <button id="save-qwen3-config" class="btn primary" type="button">&#x4fdd;&#x5b58;&#x914d;&#x7f6e;</button>
+                </div>
+              </div>
+
+              <!-- Third-party ASR config -->
+              <div class="config-section" id="config-third_party" hidden>
+                <p class="config-desc">&#x5c06;&#x624b;&#x673a;&#x97f3;&#x9891;&#x8f6c;&#x53d1;&#x5230;&#x7b2c;&#x4e09;&#x65b9;&#x8f6f;&#x4ef6;&#x8fdb;&#x884c;&#x8bc6;&#x522b;&#xff0c;&#x901a;&#x8fc7;&#x6a21;&#x62df;&#x5feb;&#x6377;&#x952e;&#x63a7;&#x5236;&#x5f55;&#x97f3;&#x5f00;&#x5173;&#x3002;</p>
+                <div id="accessibility-banner" class="config-banner" hidden>
+                  <div class="banner-warning">
+                    <span>⚠️</span>
+                    <div>
+                      <strong>需要辅助功能权限</strong>
+                      <p>VoiceMind 需要辅助功能权限来模拟键盘快捷键。请授权后重启应用。</p>
+                    </div>
+                  </div>
+                  <button id="open-accessibility-btn" class="btn secondary" type="button">打开系统设置</button>
+                </div>
+                <div class="form config-form-grid">
+                  <label>&#x76ee;&#x6807;&#x8f6f;&#x4ef6;&#x540d;&#x79f0;<input id="tp-app-name" type="text" placeholder="&#x4f8b;&#x5982;&#xff1a;&#x5fae;&#x4fe1;&#x3001;&#x8baf;&#x98de;&#x8f93;&#x5165;&#x6cd5;"></label>
+                  <label class="config-field-wide">&#x5f55;&#x97f3;&#x5feb;&#x6377;&#x952e;&#xff08;&#x6309;&#x4f4f;&#x8bf4;&#x8bdd;&#xff09;
+                    <div class="config-inline-control">
+                      <input id="tp-shortcut" type="text" placeholder="&#x70b9;&#x51fb;&#x5f55;&#x5236;&#x6309;&#x94ae;&#xff0c;&#x6309;&#x4e0b;&#x7ec4;&#x5408;&#x952e;">
+                      <button id="tp-record-shortcut" class="btn secondary" type="button">&#x5f55;&#x5236;</button>
+                    </div>
+                  </label>
+                  <p class="config-field-hint config-field-wide">&#x652f;&#x6301;&#x7ec4;&#x5408;&#x952e;&#xff0c;&#x5982; Ctrl+Win&#x3001;Ctrl+Win+Shift&#x3002;&#x5fae;&#x4fe1;&#x300c;&#x6309;&#x4f4f;&#x300d;&#x6a21;&#x5f0f;&#x8bf7;&#x586b; Ctrl+Win&#xff1b;&#x300c;&#x6309;&#x4e0b;&#x5f00;&#x59cb;&#x3001;&#x518d;&#x6309;&#x7ed3;&#x675f;&#x300d;&#x6a21;&#x5f0f;&#x8bf7;&#x586b; Ctrl+Win+Shift&#x3002;</p>
+                  <label>&#x5feb;&#x6377;&#x952e;&#x6a21;&#x5f0f;
+                    <select id="tp-shortcut-mode">
+                      <option value="hold">&#x957f;&#x6309;&#xff08;&#x6309;&#x4f4f;&#x8bf4;&#x8bdd;&#xff09;</option>
+                      <option value="toggle">&#x77ed;&#x6309;&#xff08;&#x6309;&#x4e0b;&#x5f00;&#x59cb;&#xff0c;&#x518d;&#x6309;&#x7ed3;&#x675f;&#xff09;</option>
+                    </select>
+                  </label>
+                  <label>&#x6309;&#x4e0b;&#x524d;&#x7b49;&#x5f85;&#x65f6;&#x95f4;
+                    <div class="config-range-control">
+                      <input id="tp-pre-delay" type="range" min="0" max="2000" value="300" step="50">
+                      <span id="tp-pre-delay-value">300 ms</span>
+                    </div>
+                  </label>
+                  <p class="config-field-hint">&#x6309;&#x4e0b;&#x5feb;&#x6377;&#x952e;&#x524d;&#x7b49;&#x5f85;&#x76ee;&#x6807;&#x8f6f;&#x4ef6;&#x5c31;&#x7eea;&#x7684;&#x65f6;&#x95f4;</p>
+                  <div class="config-toggle-row config-field-wide">
+                    <div>
+                      <div class="config-toggle-label">&#x4f7f;&#x7528;&#x5185;&#x7f6e;&#x865a;&#x62df;&#x9ea6;&#x514b;&#x98ce;</div>
+                      <div class="config-toggle-desc">&#x901a;&#x8fc7;&#x865a;&#x62df;&#x9ea6;&#x514b;&#x98ce;&#x8f6c;&#x53d1;&#x97f3;&#x9891;&#x5230;&#x76ee;&#x6807;&#x8f6f;&#x4ef6;</div>
+                    </div>
+                    <label style="position:relative;width:44px;height:24px;cursor:pointer">
+                      <input id="tp-use-virtual-mic" type="checkbox" checked style="display:none">
+                      <span id="tp-toggle-track" style="position:absolute;inset:0;background:var(--accent);border-radius:12px;transition:background .2s"></span>
+                      <span id="tp-toggle-thumb" style="position:absolute;top:2px;width:20px;height:20px;background:#fff;border-radius:50%;transition:left .2s;right:2px"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="toolbar">
+                  <button id="save-third-party-config" class="btn primary" type="button">&#x4fdd;&#x5b58;&#x914d;&#x7f6e;</button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </section>
+
+        <!-- PERMISSIONS -->
+        <section id="permissions" class="page">
+          <div class="head"><div><h2>&#x6743;&#x9650;</h2><p>Windows &#x6587;&#x672c;&#x6ce8;&#x5165;&#x6240;&#x9700;&#x7684;&#x6743;&#x9650;</p></div></div>
+          <div class="card">
+            <h3>&#x8f85;&#x52a9;&#x529f;&#x80fd;&#x6743;&#x9650;</h3>
+            <div class="perm-status">
+              <span class="perm-icon">&#10003;</span>
+              <span class="perm-label">&#x72b6;&#x6001;: &#x5df2;&#x6388;&#x6743;</span>
+            </div>
+            <p>Windows &#x952e;&#x76d8;&#x6ce8;&#x5165;&#x901a;&#x8fc7; SendInput &#x5b9e;&#x73b0;&#xff0c;&#x65e0;&#x9700;&#x989d;&#x5916;&#x6743;&#x9650;&#x6388;&#x4e88;&#x3002;</p>
+            <div class="toolbar">
+              <button id="btn-check-perm" class="btn secondary" type="button">&#x68c0;&#x67e5;&#x72b6;&#x6001;</button>
+              <button id="btn-open-settings" class="btn secondary" type="button">&#x6253;&#x5f00;&#x7cfb;&#x7edf;&#x8bbe;&#x7f6e;</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section id="settings" class="page">
+          <div class="head"><div><h2>&#x8bbe;&#x7f6e;</h2><p>&#x5e94;&#x7528;&#x914d;&#x7f6e;</p></div></div>
+          <div class="card">
+            <h3>&#x6587;&#x672c;&#x6ce8;&#x5165;</h3>
+            <div class="radio-group">
+              <label class="radio-option"><input type="radio" name="injection" value="keyboard" checked> &#x952e;&#x76d8;&#x6a21;&#x62df; <span class="radio-hint">&#x63a8;&#x8350;</span></label>
+              <label class="radio-option"><input type="radio" name="injection" value="clipboard"> &#x526a;&#x8d34;&#x677f;</label>
+            </div>
+          </div>
+          <div class="card">
+            <h3>&#x754c;&#x9762;&#x8bed;&#x8a00;</h3>
+            <div class="seg-picker" id="lang-picker">
+              <button class="seg active" data-val="zh-CN">&#x7b80;&#x4f53;&#x4e2d;&#x6587;</button>
+              <button class="seg" data-val="en-US">English</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>&#x4e3b;&#x9898;</h3>
+            <div class="seg-picker" id="theme-picker">
+              <button class="seg" data-val="system">&#x8ddf;&#x968f;&#x7cfb;&#x7edf;</button>
+              <button class="seg active" data-val="light">&#x6d45;&#x8272;</button>
+              <button class="seg" data-val="dark">&#x6df1;&#x8272;</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>&#x670d;&#x52a1;&#x7aef;&#x53e3;</h3>
+            <input id="setting-port" type="number" min="1024" max="65535" value="8765" style="border-radius:10px;border:1px solid var(--cardBorder);padding:10px 14px;font:inherit;font-size:14px;color:var(--primaryText);background:var(--softSurface);max-width:200px">
+          </div>
+        </section>
+
+        <!-- ABOUT -->
+        <section id="about" class="page">
+          <div class="about-hero">
+            <img class="about-icon" src="./assets/app-icon.png" alt="VoiceMind icon">
+            <h2>VoiceMind</h2>
+            <p class="about-version" id="about-version">Version ...</p>
+            <div class="about-divider"></div>
+            <p class="about-desc">iPhone &#x65e0;&#x7ebf;&#x9ea6;&#x514b;&#x98ce; &#xb7; Windows &#x7aef;</p>
+            <div class="about-actions">
+              <button class="btn primary" type="button" id="btn-check-update">&#x68c0;&#x67e5;&#x66f4;&#x65b0;</button>
+              <button class="btn secondary" type="button" id="btn-open-releases">&#x6253;&#x5f00; Releases</button>
+              <button class="btn secondary" type="button" id="btn-user-guide">&#x4f7f;&#x7528;&#x6307;&#x5357;</button>
+            </div>
+            <div id="update-result" class="update-result" hidden></div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- 使用引导 -->
+  <div id="onboarding-overlay" class="onboarding-overlay" hidden>
+    <div class="onboarding-container">
+      <div class="onboarding-header">
+        <h2 id="onboarding-title">欢迎使用 VoiceMind</h2>
+        <button id="onboarding-close" class="btn close-btn">&times;</button>
+      </div>
+      <div class="onboarding-content">
+        <div id="onboarding-step-1" class="onboarding-step active">
+          <div class="onboarding-icon">🚀</div>
+          <h3>欢迎使用 VoiceMind</h3>
+          <p>VoiceMind 让您可以将 iPhone 作为无线麦克风，通过语音输入控制 Windows 电脑。</p>
+          <div class="onboarding-features">
+            <div class="feature-item">
+              <span class="feature-icon">📱</span>
+              <span>iPhone 无线麦克风</span>
+            </div>
+            <div class="feature-item">
+              <span class="feature-icon">🎤</span>
+              <span>多种语音识别引擎</span>
+            </div>
+            <div class="feature-item">
+              <span class="feature-icon">⚡</span>
+              <span>实时文字注入</span>
+            </div>
+            <div class="feature-item">
+              <span class="feature-icon">📝</span>
+              <span>历史记录管理</span>
+            </div>
+          </div>
+        </div>
+        <div id="onboarding-step-2" class="onboarding-step" hidden>
+          <div class="onboarding-icon">🔗</div>
+          <h3>设备配对</h3>
+          <p>请按照以下步骤配对您的 iPhone：</p>
+          <ol class="onboarding-steps">
+            <li>确保 iPhone 和电脑在同一 Wi-Fi 网络</li>
+            <li>在 iPhone 上下载并安装 VoiceMind iOS 应用</li>
+            <li>点击下方的「刷新配对」按钮</li>
+            <li>使用 iPhone 扫描电脑上显示的二维码</li>
+            <li>等待连接建立</li>
+          </ol>
+          <div class="onboarding-highlight">
+            <p>配对成功后，您的设备名称将显示在这里</p>
+          </div>
+        </div>
+        <div id="onboarding-step-3" class="onboarding-step" hidden>
+          <div class="onboarding-icon">🎙️</div>
+          <h3>语音识别引擎</h3>
+          <p>选择适合您的语音识别引擎：</p>
+          <div class="engine-options">
+            <div class="engine-option">
+              <div class="engine-radio"></div>
+              <div class="engine-info">
+                <div class="engine-name">系统语音识别</div>
+                <div class="engine-desc">系统内置，无需网络</div>
+              </div>
+            </div>
+            <div class="engine-option">
+              <div class="engine-radio"></div>
+              <div class="engine-info">
+                <div class="engine-name">Qwen3-ASR</div>
+                <div class="engine-desc">本地 AI，高精度识别</div>
+              </div>
+            </div>
+            <div class="engine-option">
+              <div class="engine-radio"></div>
+              <div class="engine-info">
+                <div class="engine-name">Volcengine ASR</div>
+                <div class="engine-desc">云端识别，需要配置</div>
+              </div>
+            </div>
+          </div>
+          <p class="onboarding-note">推荐：Qwen3-ASR 本地 AI 引擎，离线使用，识别准确率高。</p>
+        </div>
+        <div id="onboarding-step-4" class="onboarding-step" hidden>
+          <div class="onboarding-icon">✨</div>
+          <h3>开始使用</h3>
+          <p>一切准备就绪！现在您可以：</p>
+          <ol class="onboarding-steps">
+            <li>在 iPhone 上打开 VoiceMind 应用</li>
+            <li>点击麦克风按钮开始说话</li>
+            <li>语音会实时传输到电脑并识别</li>
+            <li>识别结果会自动注入到当前文本框</li>
+          </ol>
+          <div class="onboarding-tips">
+            <h4>💡 使用提示：</h4>
+            <ul>
+              <li>确保 iPhone 麦克风权限已开启</li>
+              <li>在安静环境下使用效果最佳</li>
+              <li>可以在「语音」设置中调整识别引擎</li>
+              <li>在「记录」页面查看历史识别结果</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="onboarding-footer">
+        <div class="onboarding-progress">
+          <div class="progress-dots">
+            <span class="progress-dot active" data-step="1"></span>
+            <span class="progress-dot" data-step="2"></span>
+            <span class="progress-dot" data-step="3"></span>
+            <span class="progress-dot" data-step="4"></span>
+          </div>
+        </div>
+        <div class="onboarding-buttons">
+          <button id="onboarding-prev" class="btn secondary" hidden>上一步</button>
+          <button id="onboarding-next" class="btn primary">下一步</button>
+          <button id="onboarding-finish" class="btn primary" hidden>完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+    <script type="module" src="./app/app.js"></script>
+</body>
+</html>

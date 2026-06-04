@@ -1,0 +1,1791 @@
+import { state } from "./state.js";
+import { banner, historyList, devicesList, activityList } from "./dom.js";
+import { invoke, listenApi } from "./tauri.js";
+import { pairedName, connLabel, summary, escHtml } from "./helpers.js";
+import { applyTheme } from "./theme.js";
+import { initSpeechAsrLayout, bindNavigation, bindSegmentedPickers, closeEngineConfig } from "./layout.js";
+import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
+import { check as checkForAppUpdate } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
+
+if (!state.isTauri) banner.style.display = "block";
+
+applyTheme(localStorage.getItem("voicemind_theme") || "light");
+initSpeechAsrLayout();
+applyI18n();
+bindNavigation({ onRecordsPage: () => refreshHistory() });
+bindSegmentedPickers({
+  onDataFilterChange: filter => {
+    state.dataFilter = filter;
+    renderActivity();
+  },
+  onLanguageChange: language => {
+    setLanguage(language);
+    applyI18n();
+    renderStatus();
+    renderRecordsCount();
+    renderHistory();
+    renderDevices();
+    renderActivity();
+    renderEngineSelection();
+    renderQwen3ModelCards();
+    renderUpdateResult(state.updateInfo ? "available" : "idle");
+  },
+});
+
+const engineRows = [...document.querySelectorAll(".engine-row")];
+const speechEngineHint = document.getElementById("speech-engine-hint");
+const cloudEngineStatus = document.getElementById("engine-status-cloud");
+const qwen3EngineStatus = document.getElementById("engine-status-qwen3");
+const thirdPartyEngineStatus = document.getElementById("engine-status-third-party");
+const btnDownloadQwen3Binary = document.getElementById("btn-download-qwen3-binary");
+const configPanel = document.getElementById("config-panel");
+const configPanelBackdrop = document.getElementById("config-panel-backdrop");
+const configPanelBack = document.getElementById("config-panel-back");
+const configPanelTitle = document.getElementById("config-panel-title");
+const configPanelStatus = document.getElementById("config-panel-status");
+const recordsBatchToolbar = document.getElementById("records-batch-toolbar");
+const recordsBatchCount = document.getElementById("records-batch-count");
+const updateResult = document.getElementById("update-result");
+const btnCheckUpdate = document.getElementById("btn-check-update");
+const btnOpenReleases = document.getElementById("btn-open-releases");
+const btnUserGuide = document.getElementById("btn-user-guide");
+const RELEASES_URL = "https://github.com/qingzhi0508/VoiceMind/releases";
+
+const historyAudioCache = new Map();
+const historyAudioElements = new Map();
+const historyAudioRecognizing = new Set();
+
+function formatAudioBytes(bytes) {
+  const value = Number(bytes || 0);
+  if (!value) return "";
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)}MB`;
+  return `${Math.max(1, Math.round(value / 1024))}KB`;
+}
+
+function getAudioDurationMs(record) {
+  if (record.audio_duration_ms) return record.audio_duration_ms;
+  if (record.audio_bytes && record.audio_sample_rate && record.audio_channels) {
+    return Math.round((record.audio_bytes * 1000) / (record.audio_sample_rate * record.audio_channels * 2));
+  }
+  return null;
+}
+
+function formatAudioDuration(durationMs) {
+  if (!durationMs) return "--\"";
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes ? `${minutes}:${String(seconds).padStart(2, "0")}` : `${seconds}\"`;
+}
+
+
+function getSystemSpeechLabel() {
+  const platform = (navigator.platform || "").toLowerCase();
+  const userAgent = (navigator.userAgent || "").toLowerCase();
+  if (platform.includes("mac") || userAgent.includes("mac os")) return "Apple Speech";
+  if (platform.includes("win") || userAgent.includes("windows")) return t("speech.systemEngineWin");
+  return t("speech.systemEngine");
+}
+
+function isOriginalAudioPlaceholder(text) {
+  const value = (text || "").trim().toLowerCase();
+  if (!value) return true;
+  if (value.includes("original audio")) return true;
+  if (value.includes("\u539f\u59cb\u8bed\u97f3")) return true;
+  if (value.includes("????")) return true;
+  if (/^\u5fae\u4fe1\s*\?+$/.test(value)) return true;
+  return false;
+}
+
+async function playHistoryAudio(record) {
+  if (!record.audio_path) return;
+  let audioData = historyAudioCache.get(record.id);
+  if (!audioData) {
+    audioData = await invoke("get_history_audio_data_url", { id: record.id });
+    historyAudioCache.set(record.id, audioData);
+  }
+
+  for (const [id, audio] of historyAudioElements.entries()) {
+    if (id !== record.id) audio.pause();
+  }
+
+  let audio = historyAudioElements.get(record.id);
+  if (!audio) {
+    audio = new Audio(audioData.data_url);
+    audio.addEventListener("ended", renderHistory);
+    audio.addEventListener("pause", renderHistory);
+    audio.addEventListener("play", renderHistory);
+    historyAudioElements.set(record.id, audio);
+  }
+
+  if (!audio.paused) audio.pause();
+  else await audio.play();
+}
+
+async function recognizeHistoryAudio(record) {
+  if (!record.audio_path || historyAudioRecognizing.has(record.id)) return;
+  historyAudioRecognizing.add(record.id);
+  renderHistory();
+  try {
+    const result = await invoke("recognize_history_audio", { id: record.id });
+    state.history = state.history.map(item => item.id === record.id ? {
+      ...item,
+      text: result.text || item.text,
+      audio_duration_ms: result.duration_ms || item.audio_duration_ms,
+      audio_bytes: result.bytes || item.audio_bytes,
+    } : item);
+    toast(result.text ? `${getSystemSpeechLabel()}\u8bc6\u522b\u5b8c\u6210` : "\u672a\u8bc6\u522b\u5230\u6587\u5b57");
+  } catch (error) {
+    // Extract first meaningful line from error (strip PowerShell boilerplate)
+    const errStr = String(error || "");
+    const firstLine = errStr.split("\n")[0].trim();
+    const msg = firstLine.length > 100 ? firstLine.substring(0, 100) + "..." : firstLine;
+    toast(`\u672c\u5730\u8bc6\u522b\u5931\u8d25: ${msg}`);
+  } finally {
+    historyAudioRecognizing.delete(record.id);
+    renderHistory();
+  }
+}
+
+function getFilteredHistoryItems() {
+  let items = state.history;
+  const q = state.recordsSearch.toLowerCase();
+  if (q) items = items.filter(h => (h.text || "").toLowerCase().includes(q));
+  return items;
+}
+
+function setRecordsBatchMode(enabled) {
+  state.recordsBatchMode = enabled;
+  if (!enabled) state.selectedHistoryIds = [];
+  renderHistory();
+}
+
+function toggleHistorySelection(id) {
+  const selected = new Set(state.selectedHistoryIds);
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  state.selectedHistoryIds = [...selected];
+  renderHistory();
+}
+
+function selectAllVisibleHistory() {
+  state.selectedHistoryIds = getFilteredHistoryItems().map(item => item.id);
+  renderHistory();
+}
+
+function updateRecordsBatchToolbar() {
+  if (!recordsBatchToolbar || !recordsBatchCount) return;
+  recordsBatchToolbar.hidden = !state.recordsBatchMode;
+  recordsBatchCount.textContent = `\u5df2\u9009\u4e2d: ${state.selectedHistoryIds.length}`;
+}
+
+async function copySelectedHistory() {
+  const selectedItems = getFilteredHistoryItems().filter(item => state.selectedHistoryIds.includes(item.id));
+  if (!selectedItems.length) {
+    toast("\u8bf7\u5148\u9009\u62e9\u8981\u590d\u5236\u7684\u8bb0\u5f55");
+    return;
+  }
+
+  const content = selectedItems.map(item => {
+    const time = item.timestamp || "";
+    return `${time}\n${item.text || ""}`;
+  }).join("\n\n");
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(content);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = content;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      textarea.remove();
+    }
+    toast(`\u5df2\u590d\u5236 ${selectedItems.length} \u6761\u8bb0\u5f55`);
+  } catch (e) {
+    toast(`\u590d\u5236\u5931\u8d25: ${e}`);
+  }
+}
+
+async function deleteSelectedHistory() {
+  const ids = [...state.selectedHistoryIds];
+  if (!ids.length) {
+    toast("\u8bf7\u5148\u9009\u62e9\u8981\u5220\u9664\u7684\u8bb0\u5f55");
+    return;
+  }
+
+  if (!state.isTauri) {
+    state.history = state.history.filter(item => !ids.includes(item.id));
+    addActivity("\u6279\u91cf\u5220\u9664\u8bb0\u5f55", `\u5df2\u5220\u9664 ${ids.length} \u6761`, "records");
+    setRecordsBatchMode(false);
+    return;
+  }
+
+  try {
+    await Promise.all(ids.map(id => invoke("delete_history_item", { id })));
+    addActivity("\u6279\u91cf\u5220\u9664\u8bb0\u5f55", `\u5df2\u5220\u9664 ${ids.length} \u6761`, "records");
+    await refreshHistory();
+    setRecordsBatchMode(false);
+    toast(`\u5df2\u5220\u9664 ${ids.length} \u6761\u8bb0\u5f55`);
+  } catch (e) {
+    toast(`\u6279\u91cf\u5220\u9664\u5931\u8d25: ${e}`);
+  }
+}
+
+function isCloudConfigured(settings = state.settings) {
+  const asr = settings && settings.asr;
+  return Boolean(asr && asr.app_id && asr.access_key && asr.resource_id);
+}
+
+function isEngineSelectable(engine) {
+  if (engine === "cloud") return state.asrConfigured;
+  if (engine === "local") return state.localAsrAvailable !== false;
+  if (engine === "qwen3_local") return state.qwen3BinaryAvailable &&
+    (state.qwen3Models["0.6b"].downloaded || state.qwen3Models["1.7b"].downloaded);
+  if (engine === "third_party") return state.thirdPartyConfigured || Boolean(state.settings?.third_party_asr?.shortcut);
+  return false;
+}
+
+function getPreferredEngine() {
+  const saved = state.settings && state.settings.asr_engine;
+  if (saved === "cloud" && state.asrConfigured) return "cloud";
+  if (saved === "qwen3_local" && isEngineSelectable("qwen3_local")) return "qwen3_local";
+  if (saved === "third_party" && isEngineSelectable("third_party")) return "third_party";
+  if (saved === "local" && state.localAsrAvailable !== false) return "local";
+  if (state.localAsrAvailable !== false) return "local";
+  if (isEngineSelectable("qwen3_local")) return "qwen3_local";
+  if (state.asrConfigured) return "cloud";
+  if (isEngineSelectable("third_party")) return "third_party";
+  return "local";
+}
+
+function setAsrConfigExpanded(expanded) {
+  if (expanded) openEngineConfig("cloud"); else closeEngineConfig();
+}
+
+function setQwen3ConfigExpanded(expanded) {
+  if (expanded) openEngineConfig("qwen3_local"); else closeEngineConfig();
+}
+
+function setThirdPartyConfigExpanded(expanded) {
+  if (expanded) openEngineConfig("third_party"); else closeEngineConfig();
+}
+
+function openEngineConfig(engine) {
+  const speechSection = document.getElementById("speech");
+  if (!speechSection) return;
+
+  // Hide all config sections first
+  document.querySelectorAll(".config-section").forEach(s => s.hidden = true);
+
+  // Show the relevant config section
+  const section = document.getElementById(`config-${engine}`);
+  if (section) section.hidden = false;
+
+  // Set panel title and status
+  const titles = {
+    cloud: "Volcengine ASR",
+    qwen3_local: "Qwen3-ASR",
+    third_party: "第三方语音识别",
+  };
+  if (configPanelTitle) configPanelTitle.textContent = titles[engine] || engine;
+
+  // Set status badge
+  if (configPanelStatus) {
+    configPanelStatus.className = "config-panel-status";
+    if (engine === "cloud") {
+      configPanelStatus.textContent = state.asrConfigured ? "已配置" : "未配置";
+      configPanelStatus.classList.add(state.asrConfigured ? "available" : "warning");
+    } else if (engine === "qwen3_local") {
+      const selectable = isEngineSelectable("qwen3_local");
+      configPanelStatus.textContent = selectable ? "已就绪" : "未就绪";
+      configPanelStatus.classList.add(selectable ? "available" : "warning");
+    } else if (engine === "third_party") {
+      configPanelStatus.textContent = state.thirdPartyConfigured ? "已配置" : "未配置";
+      configPanelStatus.classList.add(state.thirdPartyConfigured ? "available" : "warning");
+    }
+  }
+
+  // Show backdrop
+  if (configPanelBackdrop) configPanelBackdrop.hidden = false;
+
+  // Open panel
+  speechSection.classList.add("panel-open");
+
+  // Update state
+  state.asrConfigExpanded = engine === "cloud";
+  state.qwen3ConfigExpanded = engine === "qwen3_local";
+  state.thirdPartyConfigExpanded = engine === "third_party";
+
+  // Check accessibility permission for macOS when opening third-party config
+  if (engine === "third_party") {
+    checkAccessibilityPermission();
+  }
+}
+
+function updateEngineHint(message) {
+  if (!speechEngineHint) return;
+  speechEngineHint.textContent = message || "";
+  speechEngineHint.hidden = !message;
+}
+
+function updateSpeechEngineActions() {
+  const focusEngine = state.pendingEngine || (state.settings && state.settings.asr_engine) || "local";
+  let hintText = t("speech.hint");
+
+  if (focusEngine === "cloud") {
+    hintText = state.asrConfigured ? t("speech.cloudHintConfigured") : t("speech.cloudHintMissing");
+  } else if (focusEngine === "local") {
+    hintText = state.localAsrAvailable === false ? t("speech.localHintUnavailable") : "";
+  } else if (focusEngine === "qwen3_local") {
+    if (!state.qwen3BinaryAvailable) hintText = t("speech.qwenHintBinaryMissing");
+    else if (!state.qwen3Models["0.6b"].downloaded && !state.qwen3Models["1.7b"].downloaded) hintText = t("speech.qwenHintModelMissing");
+    else hintText = "";
+  } else if (focusEngine === "third_party") {
+    hintText = state.thirdPartyConfigured ? "" : t("speech.thirdPartyHintMissing");
+  }
+
+  if (cloudEngineStatus) {
+    cloudEngineStatus.textContent = state.asrConfigured ? t("speech.configured") : t("speech.notConfigured");
+    cloudEngineStatus.className = state.asrConfigured ? "engine-status available" : "engine-status warning";
+    cloudEngineStatus.disabled = false;
+    cloudEngineStatus.title = state.asrConfigured ? t("speech.configured") : t("speech.notConfigured");
+  }
+
+  if (qwen3EngineStatus) {
+    const hasModel = state.qwen3Models["0.6b"].downloaded || state.qwen3Models["1.7b"].downloaded;
+    if (!state.qwen3BinaryAvailable) {
+      qwen3EngineStatus.textContent = state.qwen3BinaryDownloading ? t("speech.downloading") : t("speech.notInstalled");
+      qwen3EngineStatus.className = "engine-status error";
+    } else if (hasModel) {
+      qwen3EngineStatus.textContent = t("speech.available");
+      qwen3EngineStatus.className = "engine-status available";
+    } else {
+      qwen3EngineStatus.textContent = t("speech.notDownloaded");
+      qwen3EngineStatus.className = "engine-status warning";
+    }
+    qwen3EngineStatus.disabled = false;
+    qwen3EngineStatus.title = "Qwen3-ASR";
+  }
+
+  if (thirdPartyEngineStatus) {
+    thirdPartyEngineStatus.textContent = state.thirdPartyConfigured ? t("speech.configured") : t("speech.notConfigured");
+    thirdPartyEngineStatus.className = state.thirdPartyConfigured ? "engine-status available" : "engine-status warning";
+    thirdPartyEngineStatus.disabled = false;
+    thirdPartyEngineStatus.title = t("speech.thirdParty");
+  }
+
+  if (btnDownloadQwen3Binary) {
+    if (!state.qwen3BinaryAvailable && !state.qwen3BinaryDownloading) {
+      btnDownloadQwen3Binary.hidden = false;
+      btnDownloadQwen3Binary.textContent = t("speech.downloadEngine");
+      btnDownloadQwen3Binary.disabled = false;
+    } else if (state.qwen3BinaryDownloading) {
+      btnDownloadQwen3Binary.hidden = false;
+      btnDownloadQwen3Binary.textContent = t("speech.downloading");
+      btnDownloadQwen3Binary.disabled = true;
+    } else {
+      btnDownloadQwen3Binary.hidden = true;
+    }
+  }
+  updateEngineHint(hintText);
+}
+function renderEngineSelection() {
+  const currentEngine = getPreferredEngine();
+  if (state.settings) state.settings.asr_engine = currentEngine;
+
+  engineRows.forEach(row => {
+    const engine = row.dataset.engine;
+    const isSelected = engine === currentEngine;
+    row.classList.toggle("selected", isSelected);
+    row.classList.toggle("locked",
+      (engine === "cloud" && !state.asrConfigured) ||
+      (engine === "qwen3_local" && !isEngineSelectable("qwen3_local")) ||
+      (engine === "third_party" && !isEngineSelectable("third_party"))
+    );
+    row.classList.toggle("unavailable",
+      (engine === "local" && state.localAsrAvailable === false) ||
+      (engine === "qwen3_local" && !state.qwen3BinaryAvailable)
+    );
+  });
+
+  updateSpeechEngineActions();
+}
+
+async function selectAsrEngine(engine, { silent = false } = {}) {
+  if (!isEngineSelectable(engine)) return false;
+
+  if (state.settings) state.settings.asr_engine = engine;
+  state.pendingEngine = engine;
+  renderEngineSelection();
+
+  if (state.isTauri && state.settings) {
+    try {
+      await invoke("save_settings", { settings: { ...state.settings, asr_engine: engine } });
+      if (!silent) {
+        const labels = {
+          local: "\u5df2\u5207\u6362\u5230 Windows \u672c\u5730\u8bc6\u522b",
+          cloud: "\u5df2\u5207\u6362\u5230 Volcengine ASR",
+          qwen3_local: "\u5df2\u5207\u6362\u5230 Qwen3-ASR \u672c\u5730\u8bc6\u522b",
+          third_party: "\u5df2\u5207\u6362\u5230\u7b2c\u4e09\u65b9\u8bed\u97f3\u8bc6\u522b",
+        };
+        toast(labels[engine] || "\u5df2\u5207\u6362\u5f15\u64ce");
+      }
+    } catch (e) {
+      toast(`\u5207\u6362\u5931\u8d25: ${e}`);
+      return false;
+    }
+  }
+
+  return true;
+}
+
+    /* ===== Render ===== */
+    function renderStatus() {
+      const dot = document.getElementById("side-dot");
+      dot.className = "dot";
+      if (state.listening) dot.classList.add("listening");
+      else if (state.connected) dot.classList.add("connected");
+      document.getElementById("side-title").textContent = connLabel();
+      document.getElementById("side-detail").textContent = state.deviceName
+        ? `${state.deviceName} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
+        : t("status.waitingIPhone");
+
+      const connBadge = document.getElementById("home-badge-conn");
+      if (connBadge) {
+        connBadge.className = "stat-badge";
+        if (state.listening) connBadge.classList.add("listening");
+        else if (state.connected) connBadge.classList.add("connected");
+        else connBadge.classList.add("disconnected");
+      }
+      const homeConnLabel = document.getElementById("home-conn-label");
+      if (homeConnLabel) homeConnLabel.textContent = connLabel();
+
+      document.getElementById("home-summary").textContent = summary();
+      document.getElementById("home-status").textContent = connLabel();
+      document.getElementById("home-device").textContent = pairedName() || t("home.none");
+      document.getElementById("home-network").textContent = state.pairingIp ? `${state.pairingIp}:${state.pairingPort || "-"}` : t("home.loading");
+
+      const statusTone = state.listening ? "listening" : state.connected ? "connected" : "disconnected";
+      const serviceTone = state.serviceRunning ? "running" : "stopped";
+      const statusCard = document.getElementById("home-status-card");
+      if (statusCard) statusCard.className = `mini status-mini ${statusTone}`;
+      const serviceCard = document.getElementById("home-service-card");
+      if (serviceCard) serviceCard.className = `mini status-mini ${serviceTone}`;
+      const serviceStatus = document.getElementById("home-service-status");
+      if (serviceStatus) serviceStatus.textContent = state.serviceRunning ? t("home.serviceRunning") : t("home.serviceStopped");
+      const signalRadar = document.querySelector(".signal-radar");
+      if (signalRadar) signalRadar.className = `signal-radar ${statusTone} ${serviceTone}`;
+
+      const btn = document.getElementById("btn-toggle-service");
+      btn.textContent = state.serviceRunning ? t("home.stopService") : t("home.startService");
+      btn.classList.toggle("danger", state.serviceRunning);
+      btn.classList.toggle("primary", !state.serviceRunning);
+    }
+
+    function renderRecordsCount() {
+      const homeRecordsCount = document.getElementById("home-records-count");
+      if (homeRecordsCount) homeRecordsCount.textContent = t("records.total", { count: state.history.length });
+      const recordsTotal = document.getElementById("records-total-count");
+      if (recordsTotal) recordsTotal.textContent = t("records.total", { count: state.history.length });
+    }
+
+    function createItem(title, detail, meta, action) {
+      const el = document.createElement("div");
+      el.className = "item";
+      const main = document.createElement("div");
+      main.className = "item-main";
+      main.innerHTML = `<div class="item-title">${escHtml(title)}</div><div class="item-detail">${escHtml(detail)}</div>`;
+      const side = document.createElement("div");
+      side.className = "item-meta";
+      side.textContent = meta || "";
+      if (action) { side.appendChild(document.createElement("br")); side.appendChild(action); }
+      el.append(main, side);
+      return el;
+    }
+
+    function renderList(container, items, emptyText, builder) {
+      container.innerHTML = "";
+      if (!items.length) { container.innerHTML = `<div class="empty">${escHtml(emptyText)}</div>`; return; }
+      items.forEach(x => container.appendChild(builder(x)));
+    }
+
+    /* ===== Activity with category/severity ===== */
+    function addActivity(title, detail, category, severity) {
+      category = category || "info";
+      severity = severity || "info";
+      const sig = `${category}::${title}::${detail}`;
+      if (state.activity[0] && state.activity[0].sig === sig) return;
+      state.activity.unshift({
+        sig, title, detail, category, severity,
+        time: new Date().toLocaleTimeString(getLanguage(), { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      });
+      state.activity = state.activity.slice(0, 50);
+      renderActivity();
+    }
+
+    function renderActivity() {
+      let items = state.activity;
+      if (state.dataFilter !== "all") {
+        items = items.filter(a => a.category === state.dataFilter);
+      }
+      const q = document.getElementById("data-search").value.toLowerCase();
+      if (q) items = items.filter(a => a.title.toLowerCase().includes(q) || a.detail.toLowerCase().includes(q));
+
+      renderList(activityList, items, t("data.empty"), x => {
+        const el = createItem(x.title, x.detail, x.time);
+        const sev = document.createElement("span");
+        sev.className = `sev ${x.severity}`;
+        sev.textContent = x.severity === "warning" ? t("data.warning") : x.severity === "error" ? t("data.error") : t("data.info");
+        el.querySelector(".item-meta").prepend(sev);
+        return el;
+      });
+      renderDataSummary();
+    }
+
+    function renderDataSummary() {
+      const all = state.activity;
+      document.getElementById("data-total").textContent = t("data.total", { count: all.length });
+      document.getElementById("data-voice").textContent = t("data.voiceCount", { count: all.filter(a => a.category === "voice").length });
+      document.getElementById("data-pairing").textContent = t("data.pairingCount", { count: all.filter(a => a.category === "pairing" || a.category === "connection").length });
+      document.getElementById("data-errors").textContent = t("data.errors", { count: all.filter(a => a.severity === "error").length });
+    }
+
+    /* ===== Records with date grouping + search ===== */
+    function renderHistory() {
+      let items = getFilteredHistoryItems();
+      historyList.innerHTML = "";
+      updateRecordsBatchToolbar();
+      if (!items.length) {
+        historyList.innerHTML = `<div class="empty">${escHtml(t("records.noHistory"))}</div>`;
+        return;
+      }
+      const today = new Date().toDateString();
+      const yesterday = new Date(Date.now() - 86400000).toDateString();
+      const groups = {};
+      items.forEach(r => {
+        const d = r.timestamp ? new Date(r.timestamp.replace(/-/g, "/")).toDateString() : today;
+        const label = d === today ? t("records.today") : d === yesterday ? t("records.yesterday") : d;
+        if (!groups[label]) groups[label] = [];
+        groups[label].push(r);
+      });
+      Object.entries(groups).forEach(([label, records]) => {
+        const group = document.createElement("div");
+        group.className = "date-group";
+        group.innerHTML = `<div class="date-label">${escHtml(label)}</div>`;
+        const list = document.createElement("div");
+        list.className = "list";
+        records.forEach(r => {
+          const src = r.source || "";
+          const badge = src && src !== "asr" ? `<span class="source-badge ios">${escHtml(src)}</span>` : `<span class="source-badge local">Local</span>`;
+          const el = document.createElement("div");
+          const selected = state.selectedHistoryIds.includes(r.id);
+          el.className = `item${state.recordsBatchMode ? " selectable" : ""}${selected ? " selected" : ""}`;
+          const time = r.timestamp ? (r.timestamp.split(" ")[1] || r.timestamp) : "";
+          if (state.recordsBatchMode) {
+            const check = document.createElement("label");
+            check.className = "item-check";
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.checked = selected;
+            input.addEventListener("click", event => event.stopPropagation());
+            input.addEventListener("change", () => toggleHistorySelection(r.id));
+            check.appendChild(input);
+            el.appendChild(check);
+            el.addEventListener("click", () => toggleHistorySelection(r.id));
+          }
+          const main = document.createElement("div");
+          main.className = "item-main";
+          if (r.audio_path) {
+            const durationMs = getAudioDurationMs(r);
+            const audioSize = formatAudioBytes(r.audio_bytes);
+            const durationLabel = formatAudioDuration(durationMs);
+            const isPlaying = historyAudioElements.get(r.id) && !historyAudioElements.get(r.id).paused;
+            const isRecognizing = historyAudioRecognizing.has(r.id);
+            const voiceRecord = document.createElement("div");
+            voiceRecord.className = "voice-record";
+
+            const header = document.createElement("div");
+            header.className = "voice-record-header";
+            header.innerHTML = `${badge}<span class="voice-time">${escHtml(time)}</span>`;
+            voiceRecord.appendChild(header);
+
+            const row = document.createElement("div");
+            row.className = "voice-message-row";
+            const playButton = document.createElement("button");
+            playButton.type = "button";
+            playButton.className = `voice-bubble${isPlaying ? " playing" : ""}`;
+            playButton.innerHTML = `<span class="voice-play-icon">${isPlaying ? "&#10074;&#10074;" : "&#9654;"}</span><span class="voice-wave">)))</span><span class="voice-duration">${escHtml(durationLabel)}</span>`;
+            playButton.addEventListener("click", event => {
+              event.stopPropagation();
+              playHistoryAudio(r).catch(error => toast(`\u64ad\u653e\u5931\u8d25: ${error}`));
+            });
+            row.appendChild(playButton);
+
+            const actionGroup = document.createElement("div");
+            actionGroup.className = "voice-actions";
+
+            const recognizeButton = document.createElement("button");
+            recognizeButton.type = "button";
+            recognizeButton.className = "voice-open";
+            recognizeButton.disabled = isRecognizing;
+            recognizeButton.textContent = isRecognizing ? t("records.recognizing") : getSystemSpeechLabel();
+            recognizeButton.addEventListener("click", event => {
+              event.stopPropagation();
+              recognizeHistoryAudio(r);
+            });
+            actionGroup.appendChild(recognizeButton);
+
+            const openAudio = document.createElement("button");
+            openAudio.className = "voice-open";
+            openAudio.type = "button";
+            openAudio.textContent = t("records.openFolder");
+            openAudio.addEventListener("click", event => {
+              event.stopPropagation();
+              invoke("open_file_location", { path: r.audio_path }).catch(error => toast(`\u6253\u5f00\u5931\u8d25: ${error}`));
+            });
+            actionGroup.appendChild(openAudio);
+            row.appendChild(actionGroup);
+            voiceRecord.appendChild(row);
+
+            if (!isOriginalAudioPlaceholder(r.text)) {
+              const transcript = document.createElement("div");
+              transcript.className = "voice-text";
+              transcript.textContent = r.text;
+              voiceRecord.appendChild(transcript);
+            }
+
+            const metaInfo = [audioSize, durationMs ? t("records.duration", { duration: durationLabel }) : "", r.audio_sample_rate ? `${r.audio_sample_rate}Hz` : "", r.audio_channels ? `${r.audio_channels}ch` : ""].filter(Boolean).join(" \u00b7 ");
+            if (metaInfo) {
+              const audioMeta = document.createElement("div");
+              audioMeta.className = "voice-audio-meta";
+              audioMeta.textContent = metaInfo;
+              voiceRecord.appendChild(audioMeta);
+            }
+            main.appendChild(voiceRecord);
+          } else {
+            main.innerHTML = `<div class="item-title">${badge} ${escHtml(r.text || t("records.emptyContent"))}</div>`;
+          }
+          const meta = document.createElement("div");
+          meta.className = "item-meta";
+          meta.textContent = r.audio_path ? "" : time;
+          el.append(main, meta);
+          list.appendChild(el);
+        });
+        group.appendChild(list);
+        historyList.appendChild(group);
+      });
+      renderRecordsCount();
+    }
+
+    /* ===== Devices ===== */
+    function renderDevices() {
+      renderList(devicesList, state.devices, t("device.empty"), d => {
+        const btn = document.createElement("button");
+        btn.className = "btn secondary";
+        btn.type = "button";
+        btn.textContent = t("device.remove");
+        btn.addEventListener("click", async () => {
+          try {
+            await invoke("remove_paired_device", { id: d.id });
+            addActivity("\u8bbe\u5907\u5df2\u79fb\u9664", d.name, "pairing");
+            await refreshDevices();
+          } catch (e) { toast(`\u79fb\u9664\u8bbe\u5907\u5931\u8d25: ${e}`); }
+        });
+        return createItem(d.name || t("device.unnamed"), d.last_seen ? t("device.lastSeen", { time: d.last_seen }) : t("device.id", { id: d.id }), "", btn);
+      });
+    }
+
+    /* ===== Tauri async ===== */
+    async function refreshConnection() {
+      if (!state.isTauri) return;
+      try {
+        const s = await invoke("get_connection_status");
+        const next = Boolean(s && s.connected);
+        const nextName = s && s.name ? s.name : null;
+        const changed = state.connected !== next || state.deviceName !== nextName;
+        state.connected = next;
+        state.deviceName = nextName;
+        state.deviceId = s && s.device_id ? s.device_id : null;
+        if (changed) {
+          addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
+          if (next) refreshPairing();
+        }
+        renderStatus();
+      } catch (e) { console.error("refreshConnection error:", e); }
+    }
+
+    async function refreshPairing() {
+      if (!state.isTauri) return;
+      try {
+        const r = await invoke("start_pairing");
+        if (!r || !r.success) { toast(r && r.message ? r.message : "\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25"); return; }
+        state.pairingCode = r.pairing_code || "";
+        state.pairingIp = r.ip || null;
+        state.pairingPort = r.port || null;
+        document.getElementById("pairing-code").textContent = state.pairingCode || "------";
+        document.getElementById("pairing-meta").textContent = `IP: ${state.pairingIp || "\u672a\u77e5"}  \u7aef\u53e3: ${state.pairingPort || "-"}`;
+        const qr = document.getElementById("qr-box");
+        qr.innerHTML = "";
+        if (r.qr_content) {
+          const img = document.createElement("img");
+          img.src = r.qr_content;
+          img.alt = "Pairing QR";
+          qr.appendChild(img);
+        } else {
+          qr.innerHTML = `<div class="empty">&#x4e8c;&#x7ef4;&#x7801;&#x5c1a;&#x672a;&#x751f;&#x6210;</div>`;
+        }
+        addActivity("\u914d\u5bf9\u7801\u5df2\u5237\u65b0", `\u9a8c\u8bc1\u7801: ${state.pairingCode}`, "pairing");
+        renderStatus();
+      } catch (e) { console.error("refreshPairing", e); toast(`\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25: ${e}`); }
+    }
+
+    async function refreshDevices() {
+      if (!state.isTauri) return;
+      try {
+        const ds = await invoke("get_paired_devices");
+        state.devices = Array.isArray(ds) ? ds : [];
+        renderDevices();
+        renderStatus();
+      } catch (e) { console.error("refreshDevices", e); }
+    }
+
+    async function refreshHistory() {
+      if (!state.isTauri) return;
+      try {
+        const h = await invoke("get_history");
+        state.history = Array.isArray(h) ? h : [];
+        renderHistory();
+      } catch (e) { console.error("refreshHistory error:", e); }
+    }
+
+    async function loadSettings() {
+      if (!state.isTauri) return;
+      try {
+        const s = await invoke("get_settings");
+        state.settings = s || null;
+        if (!s) return;
+        const inj = (s.injection_method || "keyboard");
+        document.querySelectorAll(`input[name="injection"]`).forEach(r => r.checked = r.value === inj);
+        setLanguage(s.language || getLanguage());
+        applyI18n();
+        document.getElementById("setting-port").value = s.server_port || 8765;
+        if (s.asr) {
+          document.getElementById("setting-asr-appid").value = s.asr.app_id || "";
+          document.getElementById("setting-asr-accesskey").value = s.asr.access_key || "";
+          const resourceIdEl = document.getElementById("setting-asr-resourceid");
+          // Set value; if not in options, add a custom option
+          const rid = s.asr.resource_id || "";
+          if (rid && !resourceIdEl.querySelector(`option[value="${rid}"]`)) {
+            const opt = document.createElement("option");
+            opt.value = rid;
+            opt.textContent = rid;
+            resourceIdEl.prepend(opt);
+          }
+          resourceIdEl.value = rid;
+          document.getElementById("setting-asr-language").value = s.asr.asr_language || "zh-CN";
+        }
+        const rd = s.history_retention_days || 30;
+        document.querySelectorAll("#retention-picker .seg").forEach(seg => seg.classList.toggle("active", parseInt(seg.dataset.days) === rd));
+        state.asrConfigured = isCloudConfigured(s);
+        state.thirdPartyConfigured = Boolean(s.third_party_asr && s.third_party_asr.shortcut);
+        if (s.third_party_asr) {
+          const tp = s.third_party_asr;
+          const appNameEl = document.getElementById("tp-app-name");
+          const shortcutEl = document.getElementById("tp-shortcut");
+          const delayEl = document.getElementById("tp-pre-delay");
+          const delayValueEl = document.getElementById("tp-pre-delay-value");
+          const modeEl = document.getElementById("tp-shortcut-mode");
+          const vmicEl = document.getElementById("tp-use-virtual-mic");
+          if (appNameEl) appNameEl.value = tp.app_name || "";
+          if (shortcutEl) shortcutEl.value = tp.shortcut || "";
+          if (delayEl) delayEl.value = String(tp.pre_delay_ms || 300);
+          if (delayValueEl) delayValueEl.textContent = `${tp.pre_delay_ms || 300} ms`;
+          if (modeEl) modeEl.value = tp.shortcut_mode || "hold";
+          if (vmicEl) vmicEl.checked = tp.use_virtual_mic !== false;
+          updateThirdPartyToggle(tp.use_virtual_mic !== false);
+        }
+        const cloudEl = document.getElementById("engine-status-cloud");
+        if (state.asrConfigured) { cloudEl.textContent = t("speech.configured"); cloudEl.className = "engine-status available"; }
+        else { cloudEl.textContent = t("speech.notConfigured"); cloudEl.className = "engine-status warning"; }
+        try {
+          const localOk = await invoke("check_local_asr");
+          state.localAsrAvailable = Boolean(localOk);
+          const localEl = document.getElementById("engine-status-local");
+          if (localOk) { localEl.textContent = t("speech.available"); localEl.className = "engine-status available"; }
+          else { localEl.textContent = t("speech.unavailable"); localEl.className = "engine-status error"; }
+        } catch(e) {}
+        state.pendingEngine = s.asr_engine || "local";
+        renderEngineSelection();
+        // Load third-party ASR settings
+        await loadThirdPartySettings();
+        // Skip auto-select for qwen3_local since its status loads async later
+        // in loadQwen3Status(). Only auto-select if no engine saved or saved
+        // engine is definitely unavailable (not just not loaded yet).
+        if (!s.asr_engine || (!isEngineSelectable(s.asr_engine) && s.asr_engine !== "qwen3_local")) {
+          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        }
+        if (s.theme) applyTheme(s.theme);
+        // Load Qwen3 status
+        await loadQwen3Status();
+        await loadQwen3OnnxStatus();
+      } catch (e) { console.error("loadSettings", e); }
+    }
+
+    async function saveSettings() {
+      if (!state.isTauri) return;
+      const inj = document.querySelector('input[name="injection"]:checked').value;
+      const lang = document.querySelector("#lang-picker .seg.active").dataset.val;
+      const next = {
+        ...(state.settings || {}),
+        language: lang,
+        injection_method: inj,
+        server_port: Number(document.getElementById("setting-port").value || 8765),
+        hotkey: state.settings && state.settings.hotkey || "",
+        bonjour: state.settings && state.settings.bonjour || { enabled: true },
+        theme: localStorage.getItem("voicemind_theme") || "light",
+        asr: {
+          provider: state.settings && state.settings.asr ? state.settings.asr.provider || "" : "",
+          app_id: state.settings && state.settings.asr ? state.settings.asr.app_id || "" : "",
+          access_key: state.settings && state.settings.asr ? state.settings.asr.access_key || "" : "",
+          access_key_secret: state.settings && state.settings.asr ? state.settings.asr.access_key_secret || "" : "",
+          resource_id: state.settings && state.settings.asr ? state.settings.asr.resource_id || "" : "",
+          asr_language: document.getElementById("setting-asr-language").value
+        }
+      };
+      try {
+        await invoke("save_settings", { settings: next });
+        state.settings = next;
+        addActivity("\u8bbe\u7f6e\u5df2\u4fdd\u5b58", "\u914d\u7f6e\u5df2\u5199\u5165", "settings");
+        toast("\u8bbe\u7f6e\u5df2\u4fdd\u5b58");
+      } catch (e) { toast(`\u4fdd\u5b58\u5931\u8d25: ${e}`); }
+    }
+
+    async function saveASR() {
+      if (!state.isTauri) return;
+      const config = {
+        provider: "volcengine",
+        app_id: document.getElementById("setting-asr-appid").value,
+        access_key: document.getElementById("setting-asr-accesskey").value,
+        access_key_secret: "",
+        resource_id: document.getElementById("setting-asr-resourceid").value,
+        asr_language: document.getElementById("setting-asr-language").value
+      };
+      try {
+        await invoke("save_asr_config", { config });
+        addActivity("ASR \u914d\u7f6e\u5df2\u4fdd\u5b58", `\u8bed\u8a00: ${config.asr_language}`, "settings");
+        state.pendingEngine = "cloud";
+        toast("ASR \u914d\u7f6e\u5df2\u4fdd\u5b58");
+        await loadSettings();
+        await selectAsrEngine("cloud", { silent: true });
+        toast("ASR \u914d\u7f6e\u5df2\u4fdd\u5b58\uff0c\u5df2\u5207\u6362\u5230 Volcengine ASR");
+        closeEngineConfig();
+      } catch (e) { toast(`ASR \u4fdd\u5b58\u5931\u8d25: ${e}`); }
+    }
+
+    /* ===== Qwen3 ASR ===== */
+    // Accessibility permission check for macOS
+    async function checkAccessibilityPermission() {
+      if (!state.isTauri) return;
+      // Only check on macOS
+      try {
+        const platform = navigator.platform || "";
+        if (platform.indexOf("Mac") === -1 && platform.indexOf("macOS") === -1) return;
+      } catch (_) { return; }
+
+      try {
+        const status = await invoke("get_accessibility_status");
+        const banner = document.getElementById("accessibility-banner");
+        const btn = document.getElementById("open-accessibility-btn");
+        if (!banner) return;
+
+        if (status === "denied") {
+          banner.hidden = false;
+          banner.classList.remove("granted");
+        } else {
+          banner.hidden = true;
+        }
+
+        if (btn && !btn._listenerAdded) {
+          btn.addEventListener("click", async () => {
+            try {
+              await invoke("open_accessibility_settings");
+            } catch (_) {}
+            toast("请在系统设置中授权后重启 VoiceMind");
+          });
+          btn._listenerAdded = true;
+        }
+      } catch (e) {
+        console.error("Failed to check accessibility:", e);
+      }
+    }
+
+    async function loadThirdPartySettings() {
+      if (!state.isTauri) return;
+      try {
+        const tp = await invoke("get_third_party_settings");
+        const appNameEl = document.getElementById("tp-app-name");
+        const shortcutEl = document.getElementById("tp-shortcut");
+        const delayEl = document.getElementById("tp-pre-delay");
+        const delayValueEl = document.getElementById("tp-pre-delay-value");
+        const modeEl = document.getElementById("tp-shortcut-mode");
+        const vmicEl = document.getElementById("tp-use-virtual-mic");
+        if (appNameEl) appNameEl.value = tp.app_name || "";
+        if (shortcutEl) shortcutEl.value = tp.shortcut || "";
+        if (delayEl) delayEl.value = String(tp.pre_delay_ms || 300);
+        if (delayValueEl) delayValueEl.textContent = `${tp.pre_delay_ms || 300} ms`;
+        if (modeEl) modeEl.value = tp.shortcut_mode || "hold";
+        if (vmicEl) vmicEl.checked = tp.use_virtual_mic !== false;
+        updateThirdPartyToggle(tp.use_virtual_mic !== false);
+        state.thirdPartyConfigured = Boolean(tp.shortcut && tp.shortcut.length > 0);
+        renderEngineSelection();
+      } catch (e) {
+        console.error("loadThirdPartySettings", e);
+      }
+    }
+
+    function updateThirdPartyToggle(checked) {
+      const track = document.getElementById("tp-toggle-track");
+      const thumb = document.getElementById("tp-toggle-thumb");
+      if (track) track.style.background = checked ? "var(--accent)" : "#555";
+      if (thumb) { thumb.style.left = checked ? "" : "2px"; thumb.style.right = checked ? "2px" : ""; }
+    }
+
+    async function loadQwen3Status() {
+      if (!state.isTauri) return;
+      try {
+        const result = await invoke("check_qwen3_asr");
+        state.qwen3BinaryAvailable = result.binary_available;
+        if (result.models) {
+          result.models.forEach(m => {
+            state.qwen3Models[m.size] = { downloaded: m.downloaded };
+          });
+        }
+        renderQwen3ModelCards();
+        renderEngineSelection();
+        // Re-evaluate engine selection now that qwen3 status is known
+        const saved = state.settings && state.settings.asr_engine;
+        if (saved && !isEngineSelectable(saved)) {
+          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        }
+      } catch (e) {
+        console.error("loadQwen3Status error:", e);
+      }
+    }
+
+    function renderQwen3ModelCards() {
+      const activeModel = state.settings && state.settings.qwen3_asr ? state.settings.qwen3_asr.model_size : "0.6b";
+      ["0.6b", "1.7b"].forEach(size => {
+        const model = state.qwen3Models[size];
+        const statusEl = document.getElementById(`qwen3-status-${size}`);
+        const btn = document.getElementById(`qwen3-btn-${size}`);
+        const radio = document.getElementById(`qwen3-radio-${size}`);
+        const card = document.querySelector(`.qwen3-model-card[data-model="${size}"]`);
+        if (!statusEl || !btn) return;
+
+        if (state.qwen3Downloading === size) {
+          statusEl.textContent = t("speech.downloading");
+          statusEl.className = "qwen3-model-status downloading";
+          btn.textContent = t("speech.downloading");
+          btn.disabled = true;
+        } else if (model && model.downloaded) {
+          statusEl.textContent = t("speech.downloaded");
+          statusEl.className = "qwen3-model-status downloaded";
+          btn.textContent = t("speech.delete");
+          btn.className = "btn danger qwen3-action-btn";
+          btn.disabled = false;
+        } else {
+          statusEl.textContent = t("speech.notDownloaded");
+          statusEl.className = "qwen3-model-status";
+          btn.textContent = t("speech.download");
+          btn.className = "btn primary qwen3-action-btn";
+          btn.disabled = false;
+        }
+
+        // Update radio button state
+        if (radio) {
+          radio.checked = (activeModel === size);
+          radio.disabled = !(model && model.downloaded);
+        }
+        if (card) {
+          card.classList.toggle("active", activeModel === size && model && model.downloaded);
+        }
+      });
+
+      // Load language from settings
+      if (state.settings && state.settings.qwen3_asr) {
+        const langEl = document.getElementById("qwen3-language");
+        if (langEl) langEl.value = state.settings.qwen3_asr.language || "auto";
+      }
+    }
+
+    async function downloadQwen3Model(size) {
+      if (!state.isTauri || state.qwen3Downloading) return;
+      state.qwen3Downloading = size;
+      renderQwen3ModelCards();
+
+      try {
+        await invoke("download_qwen3_model", { modelSize: size });
+      } catch (e) {
+        toast(`\u4e0b\u8f7d\u5931\u8d25: ${e}`);
+        state.qwen3Downloading = null;
+        renderQwen3ModelCards();
+      }
+    }
+
+    async function deleteQwen3Model(size) {
+      if (!state.isTauri) return;
+      if (!confirm(`\u786e\u5b9a\u5220\u9664 Qwen3-ASR ${size} \u6a21\u578b\uff1f`)) return;
+
+      try {
+        await invoke("delete_qwen3_model", { modelSize: size });
+        state.qwen3Models[size] = { downloaded: false };
+        toast(`\u5df2\u5220\u9664 Qwen3-ASR ${size} \u6a21\u578b`);
+        renderQwen3ModelCards();
+        renderEngineSelection();
+      } catch (e) {
+        toast(`\u5220\u9664\u5931\u8d25: ${e}`);
+      }
+    }
+
+    async function saveQwen3Config() {
+      if (!state.isTauri) return;
+      // Read active model from radio buttons
+      const activeRadio = document.querySelector('input[name="qwen3-active-model"]:checked');
+      const modelSize = activeRadio ? activeRadio.value : (state.settings && state.settings.qwen3_asr ? state.settings.qwen3_asr.model_size : "0.6b");
+      const config = {
+        model_size: modelSize,
+        language: document.getElementById("qwen3-language").value,
+      };
+      try {
+        await invoke("save_qwen3_asr_config", { config });
+        toast("Qwen3 \u914d\u7f6e\u5df2\u4fdd\u5b58");
+        await loadSettings();
+        await selectAsrEngine("qwen3_local");
+        closeEngineConfig();
+      } catch (e) {
+        toast(`\u4fdd\u5b58\u5931\u8d25: ${e}`);
+      }
+    }
+
+    // Qwen3 model action buttons
+    ["0.6b", "1.7b"].forEach(size => {
+      const btn = document.getElementById(`qwen3-btn-${size}`);
+      if (btn) {
+        btn.addEventListener("click", event => {
+          event.stopPropagation();
+          const model = state.qwen3Models[size];
+          if (model && model.downloaded) {
+            deleteQwen3Model(size);
+          } else {
+            downloadQwen3Model(size);
+          }
+        });
+      }
+    });
+
+    // Download Qwen3 binary button
+    if (btnDownloadQwen3Binary) {
+      btnDownloadQwen3Binary.addEventListener("click", async event => {
+        event.stopPropagation();
+        if (state.qwen3BinaryDownloading) return;
+        state.qwen3BinaryDownloading = true;
+        updateSpeechEngineActions();
+        try {
+          await invoke("download_qwen3_binary");
+        } catch (e) {
+          toast(`下载引擎失败: ${e}`);
+          state.qwen3BinaryDownloading = false;
+          updateSpeechEngineActions();
+        }
+      });
+    }
+
+    const saveQwen3ConfigBtn = document.getElementById("save-qwen3-config");
+    if (saveQwen3ConfigBtn) {
+      saveQwen3ConfigBtn.addEventListener("click", saveQwen3Config);
+    }
+
+
+    async function toggleService() {
+      if (!state.isTauri) return;
+      try {
+        if (state.serviceRunning) {
+          await invoke("stop_service");
+          state.serviceRunning = false;
+          state.connected = false;
+          state.listening = false;
+          addActivity("\u670d\u52a1\u5df2\u505c\u6b62", "\u672c\u5730\u670d\u52a1\u5df2\u5173\u95ed", "connection");
+          toast("\u670d\u52a1\u5df2\u505c\u6b62");
+        } else {
+          const r = await invoke("start_service");
+          state.serviceRunning = true;
+          addActivity("\u670d\u52a1\u5df2\u542f\u52a8", `\u7aef\u53e3: ${r && r.port || "-"}`, "connection");
+          toast("\u670d\u52a1\u5df2\u542f\u52a8");
+        }
+        renderStatus();
+      } catch (e) { toast(`\u670d\u52a1\u64cd\u4f5c\u5931\u8d25: ${e}`); }
+    }
+
+     // Engine row click handler
+     engineRows.forEach(row => {
+       row.addEventListener("click", async () => {
+         const engine = row.dataset.engine;
+         state.pendingEngine = engine;
+
+         // Local engine: just select or show error
+         if (engine === "local") {
+           closeEngineConfig();
+           if (state.localAsrAvailable === false) {
+             renderEngineSelection();
+             toast("Windows 本地语音识别当前不可用");
+             return;
+           }
+           await selectAsrEngine(engine);
+           return;
+         }
+
+         // Cloud engine
+         if (engine === "cloud") {
+           if (!state.asrConfigured) {
+             openEngineConfig("cloud");
+             renderEngineSelection();
+             return;
+           }
+           closeEngineConfig();
+           await selectAsrEngine(engine);
+           return;
+         }
+
+         // Qwen3 engine
+         if (engine === "qwen3_local") {
+           if (!state.qwen3BinaryAvailable) {
+             closeEngineConfig();
+             renderEngineSelection();
+             updateEngineHint("Qwen3-ASR 引擎未安装，请点击下载引擎按钮下载。");
+             return;
+           }
+           if (!isEngineSelectable("qwen3_local")) {
+             openEngineConfig("qwen3_local");
+             renderEngineSelection();
+             return;
+           }
+           closeEngineConfig();
+           await selectAsrEngine(engine);
+           return;
+         }
+
+         // Third-party engine
+         if (engine === "third_party") {
+           if (!state.thirdPartyConfigured) {
+             openEngineConfig("third_party");
+             renderEngineSelection();
+             return;
+           }
+           closeEngineConfig();
+           await selectAsrEngine(engine);
+           return;
+         }
+       });
+     });
+    function toast(message) {
+
+      const old = document.querySelector(".toast");
+      if (old) old.remove();
+      const el = document.createElement("div");
+      el.className = "toast";
+      el.textContent = message;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 2800);
+    }
+
+    /* ===== App update ===== */
+    async function installUpdate() {
+      if (!state.updateInfo || state.updateInstalling) return;
+      state.updateInstalling = true;
+      state.updateProgress = null;
+      renderUpdateResult("installing");
+
+      try {
+        await state.updateInfo.downloadAndInstall(event => {
+          if (event.event === "Started") {
+            state.updateProgress = { downloaded: 0, total: event.data.contentLength || 0 };
+          } else if (event.event === "Progress") {
+            const current = state.updateProgress || { downloaded: 0, total: 0 };
+            current.downloaded += event.data.chunkLength;
+            state.updateProgress = current;
+            renderUpdateResult("installing");
+          } else if (event.event === "Finished") {
+            state.updateProgress = { ...(state.updateProgress || { downloaded: 0, total: 0 }), finished: true };
+            renderUpdateResult("installing");
+          }
+        });
+
+        renderUpdateResult("installed");
+        toast("\u66f4\u65b0\u5df2\u4e0b\u8f7d\u5b89\u88c5\uff0c\u6b63\u5728\u91cd\u542f\u5e94\u7528");
+        setTimeout(() => {
+          relaunch().catch(error => {
+            console.error("relaunch failed:", error);
+            toast("\u66f4\u65b0\u5df2\u5b89\u88c5\uff0c\u8bf7\u624b\u52a8\u91cd\u542f\u5e94\u7528");
+          });
+        }, 1200);
+      } catch (e) {
+        console.error("installUpdate error:", e);
+        renderUpdateResult("error", e.message || String(e));
+      } finally {
+        state.updateInstalling = false;
+      }
+    }
+
+    async function checkUpdate({ silent = false } = {}) {
+      if (state.updateChecking || state.updateInstalling) return;
+      state.updateChecking = true;
+      renderUpdateResult("checking");
+
+      try {
+        const update = await checkForAppUpdate({ timeout: 15000 });
+        state.updateInfo = update;
+        state.updateProgress = null;
+
+        if (update) {
+          renderUpdateResult("available");
+        } else {
+          renderUpdateResult("up-to-date");
+        }
+      } catch (e) {
+        console.error("checkUpdate error:", e);
+        if (silent) {
+          renderUpdateResult("idle");
+        } else {
+          renderUpdateResult("error", e.message || String(e));
+        }
+      } finally {
+        state.updateChecking = false;
+      }
+    }
+
+    function formatDownloadProgress() {
+      if (!state.updateProgress) return "";
+      const downloaded = state.updateProgress.downloaded || 0;
+      const total = state.updateProgress.total || 0;
+      if (!total) return "\u6b63\u5728\u4e0b\u8f7d\u66f4\u65b0\u5305...";
+      const percent = Math.max(0, Math.min(100, Math.round(downloaded / total * 100)));
+      return `\u4e0b\u8f7d\u8fdb\u5ea6 ${percent}% (${Math.round(downloaded / 1024)} KB / ${Math.round(total / 1024)} KB)`;
+    }
+
+    function renderUpdateResult(status, detail = "") {
+      if (!updateResult) return;
+
+      if (status === "idle") {
+        updateResult.hidden = true;
+        updateResult.innerHTML = "";
+        return;
+      }
+
+      updateResult.hidden = false;
+
+      if (status === "checking") {
+        updateResult.innerHTML = `<div class="update-status checking">\u6b63\u5728\u68c0\u67e5\u66f4\u65b0...</div>`;
+        return;
+      }
+
+      if (status === "up-to-date") {
+        updateResult.innerHTML = `<div class="update-status up-to-date">&#10003; \u5f53\u524d\u5df2\u662f\u6700\u65b0\u7248\u672c (v${escHtml(state.currentVersion || "-")})</div>`;
+        return;
+      }
+
+      if (status === "error") {
+        updateResult.innerHTML = `<div class="update-status error">\u66f4\u65b0\u68c0\u67e5\u5931\u8d25${detail ? `: ${escHtml(detail)}` : ""}</div>`;
+        return;
+      }
+
+      if (status === "available") {
+        const info = state.updateInfo;
+        updateResult.innerHTML = `
+          <div class="update-card">
+            <h4>\u53d1\u73b0\u65b0\u7248\u672c v${escHtml(info.version)}</h4>
+            <p>\u5f53\u524d\u7248\u672c v${escHtml(info.currentVersion)} \u53ef\u5347\u7ea7\u81f3 v${escHtml(info.version)}${info.date ? `\n\u53d1\u5e03\u65f6\u95f4: ${escHtml(info.date)}` : ""}</p>
+            ${info.body ? `<p>${escHtml(info.body)}</p>` : ""}
+            <div class="toolbar" style="margin-top:0">
+              <button class="btn primary" type="button" id="btn-install-update">\u4e0b\u8f7d\u5e76\u5b89\u88c5</button>
+              <a href="${RELEASES_URL}" target="_blank" rel="noopener" style="font-size:13px;color:var(--accent)">\u67e5\u770b Releases</a>
+            </div>
+          </div>`;
+        const installButton = document.getElementById("btn-install-update");
+        if (installButton) installButton.addEventListener("click", installUpdate);
+        return;
+      }
+
+      if (status === "installing") {
+        updateResult.innerHTML = `
+          <div class="update-card">
+            <h4>\u6b63\u5728\u5b89\u88c5\u66f4\u65b0</h4>
+            <p>${escHtml(formatDownloadProgress())}</p>
+            <div class="update-status checking">\u8bf7\u4fdd\u6301\u5e94\u7528\u8fd0\u884c\uff0c\u5b89\u88c5\u5b8c\u6210\u540e\u5c06\u81ea\u52a8\u91cd\u542f\u3002</div>
+          </div>`;
+        return;
+      }
+
+      if (status === "installed") {
+        updateResult.innerHTML = `<div class="update-status up-to-date">\u66f4\u65b0\u5df2\u5b89\u88c5\uff0c\u6b63\u5728\u91cd\u542f...</div>`;
+      }
+    }
+
+    if (btnOpenReleases) {
+      btnOpenReleases.addEventListener("click", () => shellOpen(RELEASES_URL));
+    }
+
+    if (btnUserGuide) {
+      // Handled in init() after onboarding is ready
+    }
+
+    if (btnCheckUpdate) {
+      btnCheckUpdate.addEventListener("click", () => checkUpdate());
+    }
+/* ===== Event bindings ===== */
+    document.getElementById("btn-toggle-service").addEventListener("click", toggleService);
+    document.getElementById("btn-pairing").addEventListener("click", refreshPairing);
+    document.getElementById("btn-refresh-devices").addEventListener("click", refreshDevices);
+    document.getElementById("refresh-history").addEventListener("click", refreshHistory);
+    document.getElementById("toggle-records-batch").addEventListener("click", () => {
+      setRecordsBatchMode(!state.recordsBatchMode);
+    });
+    document.getElementById("cancel-records-batch").addEventListener("click", () => setRecordsBatchMode(false));
+    document.getElementById("select-all-records").addEventListener("click", selectAllVisibleHistory);
+    document.getElementById("copy-selected-records").addEventListener("click", copySelectedHistory);
+    document.getElementById("delete-selected-records").addEventListener("click", deleteSelectedHistory);
+    document.getElementById("clear-history").addEventListener("click", async () => {
+      if (!state.isTauri) return;
+      try {
+        await invoke("clear_history");
+        state.history = [];
+        state.selectedHistoryIds = [];
+        state.recordsBatchMode = false;
+        renderHistory();
+        addActivity("\u5386\u53f2\u5df2\u6e05\u7a7a", "\u8bc6\u522b\u8bb0\u5f55\u5df2\u5220\u9664", "records");
+      } catch (e) {
+        toast(`\u6e05\u7a7a\u5931\u8d25: ${e}`);
+      }
+    });
+    const saveSettingsPrimaryButton = document.getElementById("save-settings");
+    if (saveSettingsPrimaryButton) saveSettingsPrimaryButton.addEventListener("click", saveSettings);
+    document.getElementById("save-asr").addEventListener("click", saveASR);
+    document.getElementById("test-asr-connection").addEventListener("click", async () => {
+      if (!state.isTauri) { toast("仅桌面端可用"); return; }
+      toast("正在测试 ASR 连接...");
+      try {
+        const result = await invoke("test_asr_connection");
+        toast(`ASR 连接测试: ${result}`);
+      } catch (e) {
+        toast(`ASR 连接失败: ${e}`);
+      }
+    });
+    document.getElementById("reload-settings").addEventListener("click", loadSettings);
+    // Status button clicks open the config panel.
+    if (cloudEngineStatus) {
+      cloudEngineStatus.addEventListener("click", event => {
+        event.stopPropagation();
+        state.pendingEngine = "cloud";
+        openEngineConfig("cloud");
+        updateSpeechEngineActions();
+      });
+    }
+    if (qwen3EngineStatus) {
+      qwen3EngineStatus.addEventListener("click", event => {
+        event.stopPropagation();
+        state.pendingEngine = "qwen3_local";
+        openEngineConfig("qwen3_local");
+        updateSpeechEngineActions();
+        loadQwen3Status();
+      });
+    }
+    if (thirdPartyEngineStatus) {
+      thirdPartyEngineStatus.addEventListener("click", event => {
+        event.stopPropagation();
+        state.pendingEngine = "third_party";
+        openEngineConfig("third_party");
+        updateSpeechEngineActions();
+      });
+    }
+
+    // Panel back button & backdrop
+    if (configPanelBack) {
+      configPanelBack.addEventListener("click", () => {
+        closeEngineConfig();
+        updateSpeechEngineActions();
+      });
+    }
+    if (configPanelBackdrop) {
+      configPanelBackdrop.addEventListener("click", () => {
+        closeEngineConfig();
+        updateSpeechEngineActions();
+      });
+    }
+    // Third-party config save
+    document.getElementById("save-third-party-config")?.addEventListener("click", async () => {
+      const appName = document.getElementById("tp-app-name")?.value || "";
+      const shortcut = document.getElementById("tp-shortcut")?.value || "";
+      const shortcutMode = document.getElementById("tp-shortcut-mode")?.value || "hold";
+      const preDelay = parseInt(document.getElementById("tp-pre-delay")?.value || "300");
+      const useVirtualMic = document.getElementById("tp-use-virtual-mic")?.checked !== false;
+      if (!shortcut.trim()) {
+        toast("\u8bf7\u5148\u8bbe\u7f6e\u5f55\u97f3\u5feb\u6377\u952e");
+        return;
+      }
+      try {
+        await invoke("save_third_party_settings", {
+          config: { enabled: true, app_name: appName, shortcut, shortcut_mode: shortcutMode, pre_delay_ms: preDelay, use_virtual_mic: useVirtualMic }
+        });
+        state.thirdPartyConfigured = true;
+        renderEngineSelection();
+        closeEngineConfig();
+        toast("\u7b2c\u4e09\u65b9\u8bed\u97f3\u8bc6\u522b\u914d\u7f6e\u5df2\u4fdd\u5b58");
+      } catch (e) {
+        toast(`\u4fdd\u5b58\u5931\u8d25: ${e}`);
+      }
+    });
+    // Third-party shortcut recording (polling-based)
+    const recordBtn = document.getElementById("tp-record-shortcut");
+    if (recordBtn) {
+      recordBtn.addEventListener("click", async () => {
+        const shortcutInput = document.getElementById("tp-shortcut");
+        if (!shortcutInput) return;
+        recordBtn.textContent = "\u6309\u4e0b\u5feb\u6377\u952e...";
+        recordBtn.disabled = true;
+        shortcutInput.value = "";
+
+        try {
+          await invoke("start_shortcut_recording");
+        } catch (e) {
+          console.error("Failed to start shortcut recording:", e);
+          recordBtn.textContent = "\u5f55\u5236";
+          recordBtn.disabled = false;
+          return;
+        }
+
+        // Poll every 100ms for recorded keys
+        const pollInterval = setInterval(async () => {
+          try {
+            const result = await invoke("poll_recorded_shortcut");
+            if (result.current) {
+              shortcutInput.value = result.current;
+              recordBtn.textContent = "\u677e\u5f00\u6309\u952e\u5b8c\u6210\u5f55\u5236";
+            }
+            if (result.done) {
+              clearInterval(pollInterval);
+              shortcutInput.value = result.shortcut;
+              recordBtn.textContent = "\u5f55\u5236";
+              recordBtn.disabled = false;
+              try { await invoke("stop_shortcut_recording"); } catch (_) {}
+            }
+          } catch (e) {
+            console.error("poll error:", e);
+            clearInterval(pollInterval);
+            recordBtn.textContent = "\u5f55\u5236";
+            recordBtn.disabled = false;
+          }
+        }, 100);
+      });
+    }
+    // Third-party delay slider
+    document.getElementById("tp-pre-delay")?.addEventListener("input", e => {
+      const val = e.target.value;
+      const label = document.getElementById("tp-pre-delay-value");
+      if (label) label.textContent = `${val} ms`;
+    });
+    // Third-party virtual mic toggle
+    document.getElementById("tp-use-virtual-mic")?.addEventListener("change", e => {
+      updateThirdPartyToggle(e.target.checked);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && (state.asrConfigExpanded || state.qwen3ConfigExpanded || state.thirdPartyConfigExpanded)) {
+        closeEngineConfig();
+        updateSpeechEngineActions();
+      }
+    });
+    document.getElementById("save-settings-secondary").addEventListener("click", saveSettings);
+    document.getElementById("reload-settings-secondary").addEventListener("click", loadSettings);
+    document.getElementById("clear-activity").addEventListener("click", () => { state.activity = []; renderActivity(); });
+
+    document.getElementById("records-search").addEventListener("input", e => { state.recordsSearch = e.target.value; renderHistory(); });
+    document.querySelectorAll("#retention-picker .seg").forEach(seg => {
+      seg.addEventListener("click", async () => {
+        const days = parseInt(seg.dataset.days);
+        document.querySelectorAll("#retention-picker .seg").forEach(s => s.classList.remove("active"));
+        seg.classList.add("active");
+        if (state.isTauri) {
+          try {
+            await invoke("set_history_retention", { days });
+            toast(`\u4fdd\u5b58\u65f6\u95f4\u5df2\u8bbe\u4e3a ${days} \u5929`);
+            await refreshHistory();
+          } catch (e) {
+            toast(`\u8bbe\u7f6e\u5931\u8d25: ${e}`);
+          }
+        }
+      });
+    });
+    document.getElementById("data-search").addEventListener("input", () => renderActivity());
+
+    document.getElementById("btn-check-perm").addEventListener("click", async () => {
+      if (!state.isTauri) { toast("\u5df2\u6388\u6743\uff08\u9884\u89c8\u6a21\u5f0f\uff09"); return; }
+      try {
+        const s = await invoke("get_accessibility_status");
+        toast(`\u6743\u9650\u72b6\u6001: ${s}`);
+      } catch (e) {
+        toast(`\u68c0\u67e5\u5931\u8d25: ${e}`);
+      }
+    });
+    document.getElementById("btn-open-settings").addEventListener("click", async () => {
+      if (!state.isTauri) { toast("\u4ec5\u684c\u9762\u7aef\u53ef\u7528"); return; }
+      try {
+        await invoke("open_accessibility_settings");
+      } catch (e) {
+        toast(`\u6253\u5f00\u5931\u8d25: ${e}`);
+      }
+    });
+
+    /* ===== Tauri events ===== */
+    const unlisteners = [];
+    async function bindEvents() {
+      const listen = listenApi();
+      if (!listen) return;
+      unlisteners.push(await listen("connection-changed", async event => {
+        const p = event.payload || {};
+        console.log("connection-changed event received:", p);
+        const next = Boolean(p.connected);
+        const nextName = p.device_name || p.name || null;
+        const changed = state.connected !== next || state.deviceName !== nextName;
+        state.connected = next;
+        state.deviceName = nextName;
+        state.deviceId = p.device_id || p.deviceId || null;
+        if (!next) state.listening = false;
+        if (changed) addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
+        renderStatus();
+        await Promise.all([refreshConnection(), refreshDevices()]);
+      }));
+      unlisteners.push(await listen("listening-started", event => {
+        state.listening = true;
+        renderStatus();
+        addActivity("监听已开始", `${(event.payload || {}).device_name || state.deviceName || "iPhone"}`, "voice");
+        // Show recognition bar
+        const bar = document.getElementById("recognition-bar");
+        const text = document.getElementById("recognition-text");
+        if (bar && text) { text.textContent = "正在识别..."; bar.hidden = false; }
+      }));
+      unlisteners.push(await listen("listening-stopped", event => {
+        state.listening = false;
+        renderStatus();
+        addActivity("监听已停止", `会话 ${(event.payload || {}).session_id || "-"}`, "voice");
+        // Hide recognition bar if no result arrives within 3s (ASR may fail)
+        const bar = document.getElementById("recognition-bar");
+        if (bar && !bar.hidden) {
+          setTimeout(() => { if (bar) bar.hidden = true; }, 3000);
+        }
+      }));
+      unlisteners.push(await listen("recognition-result", async event => {
+        const p = event.payload || {};
+        state.noteText = p.text || "";
+        renderStatus();
+        addActivity("识别结果", p.text || "(空)", "voice");
+        // Show final text on bar, then hide after injection
+        const bar = document.getElementById("recognition-bar");
+        const text = document.getElementById("recognition-text");
+        if (bar && text && p.text) { text.textContent = p.text; }
+        setTimeout(() => { if (bar) bar.hidden = true; }, 1500);
+        await refreshHistory();
+      }));
+      unlisteners.push(await listen("partial-result", event => {
+        const p = event.payload || {};
+        if (p.text) {
+          state.noteText = p.text;
+          renderStatus();
+          const text = document.getElementById("recognition-text");
+          if (text) text.textContent = p.text;
+        }
+      }));
+      unlisteners.push(await listen("error", event => {
+        const p = event.payload || {};
+        console.error("Backend error:", p);
+        addActivity("\u274c \u9519\u8bef", p.message || "\u672a\u77e5\u9519\u8bef", "connection");
+        toast(p.message || "\u53d1\u751f\u9519\u8bef");
+        // Hide recognition bar on error
+        state.listening = false;
+        renderStatus();
+        const bar = document.getElementById("recognition-bar");
+        if (bar) bar.hidden = true;
+      }));
+      unlisteners.push(await listen("qwen3-download-progress", event => {
+        const p = event.payload || {};
+        if (!p.model_size) return;
+
+        const progressBar = document.getElementById(`qwen3-progress-${p.model_size}`);
+        const progressText = document.getElementById(`qwen3-progress-text-${p.model_size}`);
+        const progressFill = progressBar ? progressBar.querySelector(".qwen3-progress-fill") : null;
+
+        if (p.status === "downloading") {
+          if (progressBar) progressBar.hidden = false;
+          if (progressText) progressText.hidden = false;
+          if (progressFill) progressFill.style.width = `${Math.round(p.progress * 100)}%`;
+          if (progressText) {
+            const percent = Math.round(p.progress * 100);
+            const currentFile = p.current_file || "";
+            const shortFile = currentFile.length > 30 ? "..." + currentFile.slice(-27) : currentFile;
+            progressText.textContent = `${percent}% - ${shortFile}`;
+          }
+        } else if (p.status === "completed") {
+          if (progressBar) progressBar.hidden = true;
+          if (progressText) progressText.hidden = true;
+          if (progressFill) progressFill.style.width = "100%";
+          state.qwen3Models[p.model_size] = { downloaded: true };
+          state.qwen3Downloading = null;
+          toast(`Qwen3-ASR ${p.model_size} \u6a21\u578b\u4e0b\u8f7d\u5b8c\u6210`);
+          renderQwen3ModelCards();
+          renderEngineSelection();
+        } else if (p.status === "failed") {
+          state.qwen3Downloading = null;
+          renderQwen3ModelCards();
+        }
+      }));
+      unlisteners.push(await listen("qwen3-binary-download-progress", async event => {
+        const p = event.payload || {};
+        if (p.status === "completed") {
+          state.qwen3BinaryAvailable = true;
+          state.qwen3BinaryDownloading = false;
+          toast("Qwen3-ASR 引擎下载完成");
+          updateSpeechEngineActions();
+          renderEngineSelection();
+        } else if (p.status === "extracting") {
+          if (btnDownloadQwen3Binary) {
+            btnDownloadQwen3Binary.textContent = "正在解压...";
+          }
+        } else if (p.status === "downloading") {
+          state.qwen3BinaryDownloading = true;
+          if (btnDownloadQwen3Binary) {
+            const pct = Math.round((p.progress || 0) * 100);
+            btnDownloadQwen3Binary.textContent = `下载中 ${pct}%`;
+          }
+        }
+      }));
+    }
+
+    /* ===== Init ===== */
+    // Onboarding functionality
+    function initOnboarding() {
+      const overlay = document.getElementById('onboarding-overlay');
+      const prevBtn = document.getElementById('onboarding-prev');
+      const nextBtn = document.getElementById('onboarding-next');
+      const finishBtn = document.getElementById('onboarding-finish');
+      const closeBtn = document.getElementById('onboarding-close');
+      const progressDots = document.querySelectorAll('.progress-dot');
+      const steps = document.querySelectorAll('.onboarding-step');
+      let currentStep = 1;
+      const totalSteps = steps.length;
+
+      function showStep(step) {
+        // Hide all steps
+        steps.forEach((s, index) => {
+          s.classList.toggle('active', index + 1 === step);
+          s.hidden = index + 1 !== step;
+        });
+
+        // Update progress dots
+        progressDots.forEach((dot, index) => {
+          dot.classList.toggle('active', index + 1 <= step);
+        });
+
+        // Update buttons
+        prevBtn.hidden = step === 1;
+        nextBtn.hidden = step === totalSteps;
+        finishBtn.hidden = step !== totalSteps;
+
+        currentStep = step;
+      }
+
+      function nextStep() {
+        if (currentStep < totalSteps) {
+          showStep(currentStep + 1);
+        }
+      }
+
+      function prevStep() {
+        if (currentStep > 1) {
+          showStep(currentStep - 1);
+        }
+      }
+
+      function finishOnboarding() {
+        overlay.style.display = 'none';
+        // Save to backend settings
+        if (state.isTauri && state.settings) {
+          state.settings.onboarding_completed = true;
+          invoke("save_settings", { settings: state.settings }).catch(e => console.error("save onboarding:", e));
+        }
+      }
+
+      function closeOnboarding() {
+        overlay.style.display = 'none';
+      }
+
+      // Bind events
+      if (nextBtn) nextBtn.addEventListener('click', nextStep);
+      if (prevBtn) prevBtn.addEventListener('click', prevStep);
+      if (finishBtn) finishBtn.addEventListener('click', finishOnboarding);
+      if (closeBtn) closeBtn.addEventListener('click', closeOnboarding);
+
+      // Expose show function for the user guide button.
+      return function showOnboarding() {
+        showStep(1);
+        overlay.style.display = 'flex';
+      };
+    }
+
+    async function init() {
+      renderStatus(); renderHistory(); renderDevices(); renderActivity();
+      // Check Tauri via invoke availability
+      const hasInvoke = window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function";
+      console.log("init: Tauri available:", !!window.__TAURI__, "hasInvoke:", hasInvoke);
+      if (!hasInvoke) { console.warn("Tauri not available, running in preview mode"); return; }
+      state.isTauri = true;
+
+      // Initialize onboarding
+      const showOnboarding = initOnboarding();
+
+      if (btnUserGuide) {
+        btnUserGuide.addEventListener("click", () => {
+          if (showOnboarding) showOnboarding();
+        });
+      }
+
+      // Primary: polling sync every 2 seconds (always works, no event dependency)
+      async function syncStatus() {
+        try { state.serviceRunning = await invoke("get_service_status"); } catch(e) {}
+        await Promise.all([refreshConnection(), refreshDevices()]).catch(e => console.error("syncStatus", e));
+        renderStatus();
+      }
+      // Initial load
+      await syncStatus();
+      await Promise.all([refreshPairing(), refreshHistory(), loadSettings()]);
+
+      // Load app version
+      try {
+        state.currentVersion = await invoke("get_version");
+        const verEl = document.getElementById("about-version");
+        if (verEl) verEl.textContent = `Version ${state.currentVersion}`;
+      } catch (e) { console.warn("get_version failed:", e); }
+
+      // Auto check update after startup; keep failures silent until user checks manually.
+      setTimeout(() => checkUpdate({ silent: true }), 3000);
+
+      console.log("init: initial load done, connected:", state.connected);
+      // Start polling
+      setInterval(syncStatus, 2000);
+
+      // Secondary: try event listeners for real-time updates (optional)
+      try { await bindEvents(); console.log("init: event listeners registered"); }
+      catch (e) { console.warn("init: event listeners failed, polling only:", e); }
+    }
+    init();
+

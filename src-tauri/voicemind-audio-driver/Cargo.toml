@@ -1,0 +1,12 @@
+[package]
+name = "voicemind-audio-driver"
+version = "0.1.0"
+edition = "2021"
+description = "VoiceMind AudioServerPlugin virtual microphone driver for macOS"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tympan-aspl = "0.1"
+libc = "0.2"
