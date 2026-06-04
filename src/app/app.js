@@ -242,7 +242,7 @@ function isCloudConfigured(settings = state.settings) {
 
 function isEngineSelectable(engine) {
   if (engine === "cloud") return state.asrConfigured;
-  if (engine === "local") return state.localAsrAvailable !== false;
+  if (engine === "local") return true;
   if (engine === "qwen3_local") return state.qwen3BinaryAvailable &&
     (state.qwen3Models["0.6b"].downloaded || state.qwen3Models["1.7b"].downloaded);
   if (engine === "third_party") return state.thirdPartyConfigured || Boolean(state.settings?.third_party_asr?.shortcut);
@@ -1136,14 +1136,9 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
          const engine = row.dataset.engine;
          state.pendingEngine = engine;
 
-         // Local engine: just select or show error
+         // Local engine: just select
          if (engine === "local") {
            closeEngineConfig();
-           if (state.localAsrAvailable === false) {
-             renderEngineSelection();
-             toast("系统语音识别当前不可用");
-             return;
-           }
            await selectAsrEngine(engine);
            return;
          }
