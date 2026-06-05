@@ -83,6 +83,41 @@ pub fn check_binary_available() -> Result<PathBuf, String> {
     get_binary_path().ok_or_else(|| "qwen_asr.exe not found. Place it in bin/ directory.".to_string())
 }
 
+fn extract_zip(archive_path: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    let file = std::fs::File::open(archive_path)
+        .map_err(|e| format!("打开压缩包失败: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("读取压缩包失败: {}", e))?;
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败: {}", e))?;
+        let outpath = dest.join(file.name());
+        if file.is_dir() {
+            std::fs::create_dir_all(&outpath)
+                .map_err(|e| format!("创建目录失败: {}", e))?;
+        } else {
+            if let Some(parent) = outpath.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建目录失败: {}", e))?;
+            }
+            let mut outfile = std::fs::File::create(&outpath)
+                .map_err(|e| format!("创建文件失败: {}", e))?;
+            std::io::copy(&mut file, &mut outfile)
+                .map_err(|e| format!("写入文件失败: {}", e))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Some(mode) = file.unix_mode() {
+                    std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode))
+                        .map_err(|e| format!("设置文件权限失败: {}", e))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BinaryDownloadProgress {
     pub status: String,
@@ -166,23 +201,8 @@ pub async fn download_qwen3_binary(app_handle: AppHandle) -> Result<(), String> 
     std::fs::create_dir_all(&bin_dir)
         .map_err(|e| format!("创建 bin 目录失败: {}", e))?;
 
-    // Extract using PowerShell Expand-Archive
-    let zip_str = zip_path.to_string_lossy().to_string();
-    let bin_str = bin_dir.to_string_lossy().to_string();
-
-    let extract_output = tokio::process::Command::new("powershell")
-        .args([
-            "-NoProfile", "-NonInteractive", "-Command",
-            &format!("Expand-Archive -Path '{}' -DestinationPath '{}' -Force", zip_str, bin_str),
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("解压失败: {}", e))?;
-
-    if !extract_output.status.success() {
-        let stderr = String::from_utf8_lossy(&extract_output.stderr);
-        return Err(format!("解压失败: {}", stderr));
-    }
+    // Extract using zip crate (cross-platform)
+    extract_zip(&zip_path, &bin_dir)?;
 
     // Clean up temp zip
     let _ = std::fs::remove_file(&zip_path);
@@ -207,7 +227,10 @@ pub fn prepare_command(binary_path: &PathBuf) -> tokio::process::Command {
         // Also prepend to PATH as fallback
         let bin_dir_str = bin_dir.to_string_lossy().to_string();
         let current_path = std::env::var("PATH").unwrap_or_default();
+        #[cfg(windows)]
         let new_path = format!("{};{}", bin_dir_str, current_path);
+        #[cfg(not(windows))]
+        let new_path = format!("{}:{}", bin_dir_str, current_path);
         cmd.env("PATH", new_path);
     }
     #[cfg(windows)]

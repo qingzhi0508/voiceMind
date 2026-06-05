@@ -55,5 +55,25 @@ pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWind
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use cocoa::base::{id, msg_send, YES};
+
+    let raw: id = match window.ns_window() {
+        Ok(w) => w as id,
+        Err(_) => return,
+    };
+
+    unsafe {
+        // NSFloatingWindowLevel = 3
+        let _: () = msg_send![raw, setLevel: 3i32];
+        // Click-through
+        let _: () = msg_send![raw, setIgnoresMouseEvents: YES];
+        // NSWindowCollectionBehaviorCanJoinAllSpaces (1 << 0) | NSWindowCollectionBehaviorFullScreenAuxiliary (1 << 8)
+        let behavior: u64 = (1 << 0) | (1 << 8);
+        let _: () = msg_send![raw, setCollectionBehavior: behavior];
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply_native_overlay_style<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}

@@ -2668,7 +2668,13 @@ fn recognize_local(audio_data: &[u8], sample_rate: u32, channels: u32) -> Result
     text
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn recognize_with_sapi(wav_path: &std::path::Path) -> Result<String, String> {
+    let audio_path = wav_path.to_string_lossy().to_string();
+    crate::platform::recognize_with_apple_speech(&audio_path, "auto")
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn recognize_with_sapi(_wav_path: &std::path::Path) -> Result<String, String> {
     Err("Local ASR not supported on this platform".to_string())
 }

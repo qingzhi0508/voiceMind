@@ -13,6 +13,9 @@ extern "C" {
     fn AXIsProcessTrusted() -> bool;
 }
 
+#[cfg(target_os = "macos")]
+use cocoa::base::{id, msg_send, class};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboundDataRecord {
     pub id: String,
@@ -383,9 +386,46 @@ fn extract_ipv4_from_block(block: &str) -> Option<String> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn enumerate_adapters() -> Option<String> {
-    // macOS / Linux fallback: use local_ip_address crate
+    let output = std::process::Command::new("ifconfig")
+        .output().ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut best_ip: Option<String> = None;
+    let mut current_if_name = String::new();
+    let mut current_is_up = false;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !line.starts_with(char::is_whitespace) && trimmed.contains(':') {
+            current_is_up = false;
+            if let Some(name) = trimmed.split(':').next() {
+                let name = name.trim();
+                if name == "lo0" || name.starts_with("utun") || name.starts_with("bridge") || name.starts_with("awdl") || name.starts_with("llw") || name.starts_with("anpi") {
+                    continue;
+                }
+                current_if_name = name.to_string();
+            }
+            continue;
+        }
+        if trimmed.contains("status") && trimmed.contains("active") {
+            current_is_up = true;
+        }
+        if current_is_up && trimmed.contains("inet ") {
+            if let Some(ip_part) = trimmed.split("inet ").nth(1) {
+                let ip = ip_part.split_whitespace().next().unwrap_or("").trim();
+                if !ip.is_empty() && !ip.starts_with("127.") && !ip.starts_with("169.254.") {
+                    best_ip = Some(ip.to_string());
+                    info!("enumerate_adapters (macOS): found IP {} on {}", ip, current_if_name);
+                }
+            }
+        }
+    }
+    best_ip.or_else(|| local_ip_address::local_ip().ok().map(|ip| ip.to_string()))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn enumerate_adapters() -> Option<String> {
     local_ip_address::local_ip().ok().map(|ip| ip.to_string())
 }
 
@@ -398,7 +438,8 @@ fn get_hostname() -> String {
 fn build_pairing_qr_payload(ip: Option<&str>, port: u16, code: &str) -> Result<String, String> {
     let ip = ip.ok_or_else(|| "Unable to determine local IP address".to_string())?;
     let device_name = get_hostname();
-    let device_id = format!("windows-{}", device_name.to_lowercase().replace(' ', "-"));
+    let platform = if cfg!(target_os = "macos") { "mac" } else if cfg!(windows) { "windows" } else { "linux" };
+    let device_id = format!("{}-{}", platform, device_name.to_lowercase().replace(' ', "-"));
     info!(
         "build_pairing_qr_payload: ip={}, port={}, code={}, device_name={}, device_id={}",
         ip, port, code, device_name, device_id
@@ -1477,13 +1518,22 @@ fn get_overlay_anchor() -> OverlayAnchor {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn get_overlay_anchor() -> OverlayAnchor {
-    OverlayAnchor {
-        x: 120,
-        y: 120,
-        source: "fallback".to_string(),
-    }
+    const OVERLAY_WIDTH: i32 = 500;
+    let (screen_w, screen_h) = unsafe {
+        let screen: id = msg_send![class!(NSScreen), mainScreen];
+        let frame: cocoa::foundation::NSRect = msg_send![screen, frame];
+        (frame.size.width as i32, frame.size.height as i32)
+    };
+    let x = (screen_w - OVERLAY_WIDTH) / 2;
+    let y = screen_h - (screen_h as f64 * 0.20).round() as i32;
+    OverlayAnchor { x, y, source: "screen_center".to_string() }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn get_overlay_anchor() -> OverlayAnchor {
+    OverlayAnchor { x: 120, y: 120, source: "fallback".to_string() }
 }
 
 /* ===== Qwen3 ASR Commands ===== */
