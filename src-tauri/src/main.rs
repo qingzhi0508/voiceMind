@@ -8,6 +8,7 @@ mod injection;
 mod network;
 mod overlay;
 mod pairing;
+mod platform;
 pub mod qwen3_onnx;
 mod qwen_asr;
 mod settings;
@@ -183,7 +184,7 @@ fn setup_logging() {
 fn main() {
     setup_logging();
 
-    info!("VoiceMind Windows starting...");
+    info!("VoiceMind starting on {}...", std::env::consts::OS);
 
     // Wait a bit for system to be ready
     std::thread::sleep(std::time::Duration::from_millis(500));
