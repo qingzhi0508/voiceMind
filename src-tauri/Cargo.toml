@@ -1,8 +1,8 @@
 [package]
-name = "voice-mind-windows"
+name = "voicemind"
 version = "0.3.0"
 edition = "2021"
-description = "VoiceMind for Windows - iPhone as wireless microphone"
+description = "VoiceMind - iPhone as wireless microphone"
 authors = ["VoiceMind Team"]
 
 [build-dependencies]
@@ -50,6 +50,8 @@ sys-locale = "0.3"
 libc = "0.2"
 core-graphics = "0.24"
 core-foundation = "0.10"
+cocoa = "0.26"
+objc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
