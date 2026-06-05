@@ -57,7 +57,8 @@ pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWind
 
 #[cfg(target_os = "macos")]
 pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
-    use cocoa::base::{id, msg_send, YES};
+    use cocoa::base::{id, YES};
+    use objc::{msg_send, sel, sel_impl};
 
     let raw: id = match window.ns_window() {
         Ok(w) => w as id,

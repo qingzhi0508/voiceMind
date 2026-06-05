@@ -14,7 +14,8 @@ extern "C" {
 }
 
 #[cfg(target_os = "macos")]
-use cocoa::base::{id, msg_send, class};
+use cocoa::base::id;
+use objc::{msg_send, class, sel, sel_impl};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboundDataRecord {

@@ -9,6 +9,7 @@ pub mod windows;
 pub mod macos;
 
 pub mod types;
+pub use types::*;
 
 // Re-export the active platform's items
 #[cfg(windows)]

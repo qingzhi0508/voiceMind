@@ -4,7 +4,8 @@
 //! and Apple Speech Recognition for macOS.
 
 use cocoa::appkit::NSPasteboard;
-use cocoa::base::{class, id, msg_send, nil};
+use cocoa::base::{id, nil};
+use objc::{msg_send, class, sel, sel_impl};
 use cocoa::foundation::{NSData, NSString, NSUInteger};
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
