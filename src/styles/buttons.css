@@ -1,0 +1,75 @@
+/* ============================================================
+   Buttons — primary (amber), secondary, danger, compact
+   ============================================================ */
+
+.btn {
+  border: 0;
+  min-height: 38px;
+  border-radius: var(--radius-sm);
+  padding: 9px 15px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--duration-quick) var(--ease-gentle),
+              filter var(--duration-quick) var(--ease-gentle),
+              opacity var(--duration-quick) var(--ease-gentle),
+              box-shadow var(--duration-quick) var(--ease-gentle);
+}
+.btn:hover {
+  transform: translateY(-1px);
+}
+.btn:active {
+  transform: translateY(0);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Primary — amber gradient */
+.btn.primary {
+  color: #FFFFFF;
+  background: linear-gradient(180deg, #D4A84E, var(--accent));
+  box-shadow: 0 2px 8px rgba(196,146,42,0.25);
+}
+.btn.primary:hover {
+  box-shadow: 0 4px 14px rgba(196,146,42,0.35);
+  filter: brightness(1.05);
+}
+
+/* Secondary — warm surface */
+.btn.secondary {
+  background: var(--input-bg);
+  color: var(--text-primary);
+  border: none;
+}
+.btn.secondary:hover {
+  background: var(--border);
+}
+
+/* Danger — red gradient */
+.btn.danger {
+  background: linear-gradient(180deg, #E05A4E, var(--accent-danger));
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(204,71,56,0.20);
+}
+
+/* Compact */
+.btn.compact {
+  min-height: 32px;
+  padding: 6px 11px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+/* Close button */
+.close-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
