@@ -462,9 +462,24 @@ fn ns_string_to_string(value: id) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::apple_speech_backend_name;
+    use super::can_request_speech_authorization_in_context;
+    use std::path::Path;
 
     #[test]
     fn apple_speech_uses_in_process_framework_backend() {
         assert_eq!(apple_speech_backend_name(), "speech-framework-in-process");
+    }
+
+    #[test]
+    fn apple_speech_authorization_request_requires_launch_services_app_context() {
+        let bundled_exe = Path::new(
+            "/tmp/VoiceMind.app/Contents/MacOS/voicemind",
+        );
+        let direct_exe = Path::new("/tmp/VoiceMind.app/Contents/MacOS/voicemind");
+        let dev_exe = Path::new("/tmp/target/debug/voicemind");
+
+        assert!(can_request_speech_authorization_in_context(bundled_exe, 1));
+        assert!(!can_request_speech_authorization_in_context(direct_exe, 42));
+        assert!(!can_request_speech_authorization_in_context(dev_exe, 1));
     }
 }

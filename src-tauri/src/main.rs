@@ -221,6 +221,7 @@ fn main() {
                 WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
                     .title("VoiceMind Overlay")
                     .visible(false)
+                    .transparent(true)
                     .decorations(false)
                     .resizable(false)
                     .skip_taskbar(true)
