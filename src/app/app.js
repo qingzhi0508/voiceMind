@@ -1643,10 +1643,20 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           await invoke("start_shortcut_recording");
         } catch (e) {
           console.error("Failed to start shortcut recording:", e);
+          shortcutInput.value = "";
+          alert(typeof e === "string" ? e : (e.message || String(e)));
           recordBtn.textContent = "\u5f55\u5236";
           recordBtn.disabled = false;
           return;
         }
+
+        // 12-second safety timeout so the button never stays disabled forever
+        let timeoutGuard = setTimeout(() => {
+          clearInterval(pollInterval);
+          try { invoke("stop_shortcut_recording"); } catch (_) {}
+          recordBtn.textContent = "\u5f55\u5236";
+          recordBtn.disabled = false;
+        }, 12000);
 
         // Poll every 100ms for recorded keys
         const pollInterval = setInterval(async () => {
@@ -1657,6 +1667,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
               recordBtn.textContent = "\u677e\u5f00\u6309\u952e\u5b8c\u6210\u5f55\u5236";
             }
             if (result.done) {
+              clearTimeout(timeoutGuard);
               clearInterval(pollInterval);
               shortcutInput.value = result.shortcut;
               recordBtn.textContent = "\u5f55\u5236";
@@ -1665,6 +1676,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             }
           } catch (e) {
             console.error("poll error:", e);
+            clearTimeout(timeoutGuard);
             clearInterval(pollInterval);
             recordBtn.textContent = "\u5f55\u5236";
             recordBtn.disabled = false;

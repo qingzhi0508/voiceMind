@@ -120,6 +120,7 @@ mod macos_shortcut {
         0x3E, // Right Control
         0x38, // Shift
         0x3C, // Right Shift
+        0x3F, // Fn
     ];
 
     pub fn is_modifier_keycode(keycode: u16) -> bool {
@@ -145,6 +146,7 @@ mod macos_shortcut {
             ("Alt", 0x3A),
             ("Option", 0x3A),
             ("Shift", 0x38),
+            ("Fn", 0x3F),
         ];
 
         let key_map: &[(&str, u16)] = &[
@@ -251,6 +253,7 @@ mod macos_shortcut {
                 0x3B | 0x3E => flags |= 0x00040000, // kCGEventFlagMaskControl
                 0x3A | 0x3D => flags |= 0x00080000, // kCGEventFlagMaskAlternate
                 0x38 | 0x3C => flags |= 0x00020000, // kCGEventFlagMaskShift
+                0x3F => flags |= 0x00800000,        // kCGEventFlagMaskSecondaryFn
                 _ => {}
             }
         }
@@ -369,6 +372,28 @@ pub fn shortcut_key_down(keys: &[u16]) {
     let flags = macos_shortcut::get_modifier_flags(keys);
     let final_keycode = macos_shortcut::get_final_keycode(keys);
 
+    // 1. Press each modifier key individually so the target app sees a
+    //    realistic modifier-state change sequence.  Many apps (and macOS
+    //    system shortcut handlers) will not recognise a shortcut if the
+    //    modifier key-down events are missing.
+    let modifier_keys = &keys[..keys.len().saturating_sub(1)];
+    for &keycode in modifier_keys {
+        match CGEvent::new_keyboard_event(source.clone(), keycode, true) {
+            Ok(event) => {
+                event.post(CGEventTapLocation::HID);
+            }
+            Err(e) => {
+                warn!("Failed to create modifier key_down event (0x{:x}): {:?}", keycode, e);
+            }
+        }
+    }
+
+    // Brief pause so the run-loop can deliver the modifier state to apps.
+    if !modifier_keys.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    // 2. Press the final key with all modifier flags applied.
     if let Some(keycode) = final_keycode {
         match CGEvent::new_keyboard_event(source, keycode, true) {
             Ok(event) => {
@@ -376,7 +401,7 @@ pub fn shortcut_key_down(keys: &[u16]) {
                     event.set_flags(CGEventFlags::from_bits_truncate(flags));
                 }
                 event.post(CGEventTapLocation::HID);
-                info!("macOS shortcut key_down: keycode={}, flags=0x{:x}", keycode, flags);
+                info!("macOS shortcut key_down: keycode=0x{:x}, flags=0x{:x}", keycode, flags);
             }
             Err(e) => {
                 error!("Failed to create key_down CGEvent: {:?}", e);
@@ -402,17 +427,34 @@ pub fn shortcut_key_up(keys: &[u16]) {
         }
     };
 
+    let flags = macos_shortcut::get_modifier_flags(keys);
     let final_keycode = macos_shortcut::get_final_keycode(keys);
 
+    // 1. Release the final key first (still holding modifier flags).
     if let Some(keycode) = final_keycode {
-        match CGEvent::new_keyboard_event(source, keycode, false) {
+        match CGEvent::new_keyboard_event(source.clone(), keycode, false) {
             Ok(event) => {
-                event.set_flags(CGEventFlags::from_bits_truncate(0));
+                if flags != 0 {
+                    event.set_flags(CGEventFlags::from_bits_truncate(flags));
+                }
                 event.post(CGEventTapLocation::HID);
-                info!("macOS shortcut key_up: keycode={}", keycode);
+                info!("macOS shortcut key_up: keycode=0x{:x}", keycode);
             }
             Err(e) => {
                 error!("Failed to create key_up CGEvent: {:?}", e);
+            }
+        }
+    }
+
+    // 2. Release each modifier key in reverse order.
+    let modifier_keys = &keys[..keys.len().saturating_sub(1)];
+    for &keycode in modifier_keys.iter().rev() {
+        match CGEvent::new_keyboard_event(source.clone(), keycode, false) {
+            Ok(event) => {
+                event.post(CGEventTapLocation::HID);
+            }
+            Err(e) => {
+                warn!("Failed to create modifier key_up event (0x{:x}): {:?}", keycode, e);
             }
         }
     }

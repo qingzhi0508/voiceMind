@@ -62,7 +62,7 @@ body { pointer-events: none; }
   height: 52px;
   padding: 0 16px;
   border-radius: 999px;
-  background: var(--bar-bg-blur);
+  background: var(--bar-bg);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
   border: 1px solid var(--border-color);
