@@ -29,7 +29,7 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(115deg, rgba(196,146,42,0.08), transparent 34%);
+    linear-gradient(115deg, rgba(194,125,41,0.08), transparent 34%);
   opacity: 0.6;
   pointer-events: none;
 }
@@ -55,7 +55,7 @@
   margin-top: var(--space-xl);
 }
 
-/* Signal radar */
+/* Signal radar — base */
 .signal-radar {
   width: 148px;
   aspect-ratio: 1;
@@ -64,42 +64,253 @@
   display: grid;
   place-items: center;
   background:
-    conic-gradient(from 270deg, rgba(196,146,42,0.0), rgba(196,146,42,0.30), rgba(51,115,191,0.12), rgba(196,146,42,0.0)),
-    radial-gradient(circle, rgba(255,255,255,0.72) 0 18%, rgba(196,146,42,0.12) 19% 20%, transparent 21% 100%);
-  box-shadow: inset 0 0 0 1px rgba(196,146,42,0.12), var(--shadow-lg);
+    conic-gradient(from 270deg, rgba(194,125,41,0.0), rgba(194,125,41,0.30), rgba(51,115,191,0.12), rgba(194,125,41,0.0)),
+    radial-gradient(circle, rgba(255,255,255,0.72) 0 18%, rgba(194,125,41,0.12) 19% 20%, transparent 21% 100%);
+  box-shadow: inset 0 0 0 1px rgba(194,125,41,0.12), var(--shadow-lg);
 }
 [data-theme="dark"] .signal-radar {
   background:
-    conic-gradient(from 270deg, rgba(212,168,78,0.0), rgba(212,168,78,0.30), rgba(51,115,191,0.15), rgba(212,168,78,0.0)),
-    radial-gradient(circle, rgba(255,255,255,0.18) 0 18%, rgba(212,168,78,0.16) 19% 20%, transparent 21% 100%);
+    conic-gradient(from 270deg, rgba(212,145,61,0.0), rgba(212,145,61,0.30), rgba(51,115,191,0.15), rgba(212,145,61,0.0)),
+    radial-gradient(circle, rgba(255,255,255,0.18) 0 18%, rgba(212,145,61,0.16) 19% 20%, transparent 21% 100%);
 }
-.signal-radar span {
+
+/* Radar rings */
+.radar-ring {
   position: absolute;
   border-radius: 50%;
-  border: 1px solid rgba(196,146,42,0.18);
+  border: 1px solid rgba(194,125,41,0.18);
 }
-.signal-radar span:nth-child(1) { inset: 24px; }
-.signal-radar span:nth-child(2) { inset: 46px; }
-.signal-radar span:nth-child(3) {
+[data-theme="dark"] .radar-ring {
+  border-color: rgba(212,145,61,0.18);
+}
+.radar-ring:nth-of-type(1) { inset: 24px; }
+.radar-ring:nth-of-type(2) { inset: 46px; }
+
+/* Center dot */
+.radar-dot {
+  position: absolute;
   width: 10px;
   height: 10px;
+  border-radius: 50%;
   background: var(--accent);
   border: 0;
-  box-shadow: 0 0 0 8px rgba(196,146,42,0.12);
+  box-shadow: 0 0 0 8px rgba(194,125,41,0.12);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
 }
-.signal-radar.connected span:nth-child(3),
-.signal-radar.running span:nth-child(3) {
+.signal-radar.connected .radar-dot,
+.signal-radar.running .radar-dot {
   background: var(--accent-success);
-  box-shadow: 0 0 0 8px rgba(77,158,89,0.16), 0 0 24px rgba(77,158,89,0.36);
+  box-shadow: 0 0 0 8px rgba(89,166,89,0.16), 0 0 24px rgba(89,166,89,0.36);
 }
-.signal-radar.listening span:nth-child(3) {
-  background: var(--accent-danger);
-  box-shadow: 0 0 0 8px rgba(204,71,56,0.16), 0 0 24px rgba(204,71,56,0.36);
-}
-.signal-radar.disconnected span:nth-child(3),
-.signal-radar.stopped span:nth-child(3) {
+.signal-radar.disconnected .radar-dot,
+.signal-radar.stopped .radar-dot {
   background: var(--text-tertiary);
   box-shadow: 0 0 0 8px rgba(107,107,107,0.12);
+}
+
+/* ── Listening animations ── */
+
+/* Pulse rings — expand & fade */
+.radar-pulse {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid var(--accent-danger);
+  width: 10px;
+  height: 10px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 0;
+  pointer-events: none;
+}
+.signal-radar.listening .radar-pulse--outer {
+  animation: radar-pulse-expand 1.2s var(--ease-gentle) infinite;
+}
+.signal-radar.listening .radar-pulse--inner {
+  animation: radar-pulse-expand 1.2s var(--ease-gentle) infinite 0.4s;
+}
+
+/* Center dot pulse */
+.signal-radar.listening .radar-dot {
+  background: var(--accent-danger);
+  box-shadow: 0 0 0 8px rgba(214,87,69,0.16), 0 0 24px rgba(214,87,69,0.36);
+  animation: radar-dot-pulse 0.8s var(--ease-gentle) infinite alternate;
+}
+
+/* Audio visualizer bars */
+.radar-visualizer {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  bottom: 34%;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 24px;
+  opacity: 0;
+  transition: opacity var(--duration-normal) var(--ease-gentle);
+  pointer-events: none;
+}
+.radar-bar {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent-danger);
+  height: 4px;
+}
+.signal-radar.listening .radar-visualizer {
+  opacity: 1;
+}
+.signal-radar.listening .radar-bar:nth-of-type(1) {
+  animation: bar-bounce-1 1.1s var(--ease-gentle) infinite;
+}
+.signal-radar.listening .radar-bar:nth-of-type(2) {
+  animation: bar-bounce-2 1.0s var(--ease-gentle) infinite 0.15s;
+}
+.signal-radar.listening .radar-bar:nth-of-type(3) {
+  animation: bar-bounce-3 1.2s var(--ease-gentle) infinite 0.3s;
+}
+.signal-radar.listening .radar-bar:nth-of-type(4) {
+  animation: bar-bounce-4 0.9s var(--ease-gentle) infinite 0.1s;
+}
+
+/* Breathing border glow */
+.signal-radar.listening {
+  animation: radar-breathing 1.6s var(--ease-gentle) infinite alternate;
+}
+
+/* Conic sweep overlay */
+.signal-radar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-normal) var(--ease-gentle);
+}
+.signal-radar.listening::after {
+  background: conic-gradient(from 270deg,
+    rgba(214,87,69,0.0),
+    rgba(214,87,69,0.30),
+    rgba(214,87,69,0.08),
+    rgba(214,87,69,0.0));
+  opacity: 1;
+  animation: radar-sweep 3s linear infinite;
+}
+
+/* ── Dark theme listening ── */
+[data-theme="dark"] .signal-radar.listening .radar-dot {
+  box-shadow: 0 0 0 8px rgba(214,87,69,0.20), 0 0 28px rgba(214,87,69,0.44);
+}
+[data-theme="dark"] .signal-radar.listening {
+  animation: radar-breathing-dark 1.6s var(--ease-gentle) infinite alternate;
+}
+[data-theme="dark"] .signal-radar.listening::after {
+  background: conic-gradient(from 270deg,
+    rgba(214,87,69,0.0),
+    rgba(214,87,69,0.35),
+    rgba(214,87,69,0.10),
+    rgba(214,87,69,0.0));
+}
+
+/* ── Keyframes ── */
+@keyframes radar-dot-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+    box-shadow: 0 0 0 8px rgba(214,87,69,0.16), 0 0 24px rgba(214,87,69,0.36);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.35);
+    box-shadow: 0 0 0 12px rgba(214,87,69,0.10), 0 0 32px rgba(214,87,69,0.48);
+  }
+}
+
+@keyframes radar-pulse-expand {
+  0% {
+    opacity: 0.6;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(8.5);
+  }
+}
+
+@keyframes radar-sweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes radar-breathing {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(214,87,69,0.08), 0 0 0 0 rgba(214,87,69,0);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(214,87,69,0.24), 0 0 20px 4px rgba(214,87,69,0.12);
+  }
+}
+
+@keyframes radar-breathing-dark {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(214,87,69,0.06), 0 0 0 0 rgba(214,87,69,0);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(214,87,69,0.18), 0 0 24px 6px rgba(214,87,69,0.16);
+  }
+}
+
+@keyframes bar-bounce-1 {
+  0%, 100% { height: 4px; }
+  15% { height: 16px; }
+  35% { height: 6px; }
+  55% { height: 20px; }
+  75% { height: 8px; }
+}
+
+@keyframes bar-bounce-2 {
+  0%, 100% { height: 4px; }
+  20% { height: 22px; }
+  45% { height: 8px; }
+  65% { height: 14px; }
+  85% { height: 6px; }
+}
+
+@keyframes bar-bounce-3 {
+  0%, 100% { height: 4px; }
+  10% { height: 10px; }
+  30% { height: 18px; }
+  50% { height: 6px; }
+  70% { height: 22px; }
+}
+
+@keyframes bar-bounce-4 {
+  0%, 100% { height: 4px; }
+  25% { height: 14px; }
+  50% { height: 20px; }
+  75% { height: 8px; }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .signal-radar.listening,
+  .signal-radar.listening .radar-dot,
+  .signal-radar.listening .radar-pulse,
+  .signal-radar.listening .radar-bar,
+  .signal-radar.listening::after {
+    animation: none !important;
+  }
+  .signal-radar.listening .radar-visualizer {
+    opacity: 1;
+  }
+  .signal-radar.listening .radar-bar {
+    height: 12px;
+  }
+  .signal-radar.listening .radar-dot {
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* Pairing card */

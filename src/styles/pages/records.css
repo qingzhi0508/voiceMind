@@ -203,7 +203,7 @@
   border-color: var(--accent);
 }
 .voice-bubble.playing {
-  background: rgba(77,158,89,0.16);
+  background: rgba(89,166,89,0.16);
   color: var(--accent-success);
 }
 .voice-play-icon {

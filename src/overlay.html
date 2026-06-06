@@ -9,11 +9,18 @@
 <body>
   <div id="overlay-shell" class="overlay-shell state-listening">
     <div class="recognition-bar">
-      <div class="recognition-wave"></div>
-      <div class="recognition-content">
-        <span class="recognition-spinner"></span>
-        <div id="overlay-text" class="recognition-text"></div>
+      <div class="bar-indicator">
+        <span class="indicator-dot"></span>
+        <span class="indicator-pulse indicator-pulse--outer"></span>
+        <span class="indicator-pulse indicator-pulse--inner"></span>
       </div>
+      <div class="bar-visualizer">
+        <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
+      </div>
+      <div id="overlay-text" class="recognition-text"></div>
     </div>
   </div>
   <script type="module" src="./app/overlay.js"></script>

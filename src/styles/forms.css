@@ -56,7 +56,7 @@
   transition: all var(--duration-quick) var(--ease-gentle);
 }
 .seg.active {
-  background: linear-gradient(180deg, #D4A84E, var(--accent));
+  background: linear-gradient(180deg, var(--amber-400), var(--accent));
   color: #FFFFFF;
   font-weight: 600;
 }

@@ -87,11 +87,11 @@
 .status-mini.connected::before,
 .status-mini.running::before {
   background: var(--accent-success);
-  box-shadow: 0 0 0 4px rgba(77,158,89,0.14);
+  box-shadow: 0 0 0 4px rgba(89,166,89,0.14);
 }
 .status-mini.listening::before {
   background: var(--accent-danger);
-  box-shadow: 0 0 0 4px rgba(204,71,56,0.14);
+  box-shadow: 0 0 0 4px rgba(214,87,69,0.14);
 }
 .status-mini.connected .value,
 .status-mini.running .value { color: var(--accent-success); }
@@ -124,24 +124,24 @@
   box-shadow: 0 0 0 4px rgba(107,107,107,0.12);
 }
 .stat-badge.connected {
-  background: rgba(77,158,89,0.12);
+  background: rgba(89,166,89,0.12);
   color: var(--accent-success);
 }
 .stat-badge.connected .badge-dot {
   background: var(--accent-success);
-  box-shadow: 0 0 0 4px rgba(77,158,89,0.14);
+  box-shadow: 0 0 0 4px rgba(89,166,89,0.14);
 }
 .stat-badge.disconnected .badge-dot { background: var(--text-tertiary); }
 .stat-badge.listening {
-  background: rgba(204,71,56,0.12);
+  background: rgba(214,87,69,0.12);
   color: var(--accent-danger);
 }
 .stat-badge.listening .badge-dot {
   background: var(--accent-danger);
-  box-shadow: 0 0 0 4px rgba(204,71,56,0.14);
+  box-shadow: 0 0 0 4px rgba(214,87,69,0.14);
 }
 .stat-badge.success {
-  background: rgba(77,158,89,0.12);
+  background: rgba(89,166,89,0.12);
   color: var(--accent-success);
 }
 .stat-badge.accent {
@@ -167,15 +167,15 @@
 }
 .summary-badge.green {
   color: var(--accent-success);
-  border-color: rgba(77,158,89,0.3);
+  border-color: rgba(89,166,89,0.3);
 }
 .summary-badge.blue {
   color: var(--accent);
-  border-color: rgba(196,146,42,0.3);
+  border-color: rgba(194,125,41,0.3);
 }
 .summary-badge.red {
   color: var(--accent-danger);
-  border-color: rgba(204,71,56,0.3);
+  border-color: rgba(214,87,69,0.3);
 }
 
 /* Source badge */
@@ -189,9 +189,9 @@
   font-weight: 600;
 }
 .source-badge.ios {
-  background: rgba(196,146,42,0.10);
+  background: rgba(194,125,41,0.10);
   color: var(--accent);
-  border: 1px solid rgba(196,146,42,0.18);
+  border: 1px solid rgba(194,125,41,0.18);
 }
 .source-badge.local {
   background: rgba(107,107,107,0.10);
@@ -209,15 +209,15 @@
   margin-right: 6px;
 }
 .sev.info {
-  background: rgba(77,158,89,0.12);
+  background: rgba(89,166,89,0.12);
   color: var(--accent-success);
 }
 .sev.warning {
-  background: rgba(196,146,42,0.14);
+  background: rgba(194,125,41,0.14);
   color: var(--accent);
 }
 .sev.error {
-  background: rgba(204,71,56,0.12);
+  background: rgba(214,87,69,0.12);
   color: var(--accent-danger);
 }
 

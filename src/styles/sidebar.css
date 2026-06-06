@@ -2,14 +2,23 @@
    Sidebar — Brand, nav items (pill style), nav groups, status
    ============================================================ */
 
-/* Brand */
+/* Brand — text label above nav */
 .brand {
   display: flex;
-  gap: var(--space-md);
   align-items: center;
-  padding: 4px 8px 12px;
+  padding: 4px 12px 10px 20px;
 }
-.brand-copy { min-width: 0; }
+.brand-icon { display: none; }
+.brand-copy { display: block; }
+.brand h1 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 1.5px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  font-weight: 700;
+}
 .brand-icon {
   width: 42px;
   height: 42px;
@@ -141,15 +150,15 @@
 }
 .dot.connected {
   background: var(--accent-success);
-  box-shadow: 0 0 0 4px rgba(77,158,89,0.14);
+  box-shadow: 0 0 0 4px rgba(89,166,89,0.14);
 }
 .dot.listening {
   background: var(--accent-danger);
-  box-shadow: 0 0 0 4px rgba(204,71,56,0.14);
+  box-shadow: 0 0 0 4px rgba(214,87,69,0.14);
 }
 .dot.connecting {
   background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(196,146,42,0.14);
+  box-shadow: 0 0 0 4px rgba(194,125,41,0.14);
 }
 .sidebar-status strong {
   color: var(--title);

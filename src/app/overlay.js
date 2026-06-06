@@ -36,7 +36,7 @@ function startPolling() {
   void syncOverlayWindow();
   pollTimer = window.setInterval(() => {
     void syncOverlayWindow();
-  }, 80);
+  }, 250);
 }
 
 async function bindEvents() {

@@ -15,12 +15,73 @@ pub fn show_native_overlay<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) 
     let _ = window.show();
 }
 
+#[cfg(target_os = "macos")]
+pub fn position_native_overlay<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    width: f64,
+    _height: f64,
+    shadow_inset: f64,
+    bottom_offset: f64,
+) -> Option<(i32, i32)> {
+    use cocoa::base::id;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    let raw: id = window.ns_window().ok()? as id;
+    unsafe {
+        let mouse_location: cocoa::foundation::NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let screens: id = msg_send![class!(NSScreen), screens];
+        let count: usize = msg_send![screens, count];
+
+        let mut screen: id = std::ptr::null_mut();
+        for i in 0..count {
+            let candidate: id = msg_send![screens, objectAtIndex: i];
+            let frame: cocoa::foundation::NSRect = msg_send![candidate, frame];
+            let contains = mouse_location.x >= frame.origin.x
+                && mouse_location.x <= frame.origin.x + frame.size.width
+                && mouse_location.y >= frame.origin.y
+                && mouse_location.y <= frame.origin.y + frame.size.height;
+            if contains {
+                screen = candidate;
+                break;
+            }
+        }
+
+        if screen.is_null() {
+            screen = msg_send![class!(NSScreen), mainScreen];
+        }
+        if screen.is_null() {
+            return None;
+        }
+
+        let visible: cocoa::foundation::NSRect = msg_send![screen, visibleFrame];
+        let x = visible.origin.x + (visible.size.width - width) / 2.0;
+        let y = visible.origin.y + bottom_offset - shadow_inset;
+        let origin = cocoa::foundation::NSPoint::new(x, y);
+        let _: () = msg_send![raw, setFrameOrigin: origin];
+        Some((x.round() as i32, y.round() as i32))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn position_native_overlay<R: tauri::Runtime>(
+    _window: &tauri::WebviewWindow<R>,
+    _width: f64,
+    _height: f64,
+    _shadow_inset: f64,
+    _bottom_offset: f64,
+) -> Option<(i32, i32)> {
+    None
+}
+
 pub fn hide_native_overlay<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
     let _ = window.eval("window.__overlayPrepareHide && window.__overlayPrepareHide();");
     let window = window.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(95));
-        let _ = window.hide();
+        let hide_window = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let _ = hide_window.hide();
+        });
     });
 }
 
@@ -57,8 +118,8 @@ pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWind
 
 #[cfg(target_os = "macos")]
 pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
-    use cocoa::base::{id, YES};
-    use objc::{msg_send, sel, sel_impl};
+    use cocoa::base::{id, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
 
     let raw: id = match window.ns_window() {
         Ok(w) => w as id,
@@ -66,13 +127,38 @@ pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWind
     };
 
     unsafe {
-        // NSFloatingWindowLevel = 3
         let _: () = msg_send![raw, setLevel: 3i32];
-        // Click-through
+        let _: () = msg_send![raw, setOpaque: NO];
+        let clear: id = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![raw, setBackgroundColor: clear];
         let _: () = msg_send![raw, setIgnoresMouseEvents: YES];
-        // NSWindowCollectionBehaviorCanJoinAllSpaces (1 << 0) | NSWindowCollectionBehaviorFullScreenAuxiliary (1 << 8)
         let behavior: u64 = (1 << 0) | (1 << 8);
         let _: () = msg_send![raw, setCollectionBehavior: behavior];
+
+        let content_view: id = msg_send![raw, contentView];
+        if !content_view.is_null() {
+            clear_view_background(content_view);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn clear_view_background(view: cocoa::base::id) {
+    use cocoa::base::{id, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+
+    let _: () = msg_send![view, setWantsLayer: YES];
+    let layer: id = msg_send![view, layer];
+    if !layer.is_null() {
+        let clear: id = msg_send![class!(NSColor), clearColor];
+        let clear_cg_color: id = msg_send![clear, CGColor];
+        let _: () = msg_send![layer, setBackgroundColor: clear_cg_color];
+    }
+    let subs: id = msg_send![view, subviews];
+    let count: usize = msg_send![subs, count];
+    for i in 0..count {
+        let sub: id = msg_send![subs, objectAtIndex: i];
+        clear_view_background(sub);
     }
 }
 

@@ -70,8 +70,8 @@
   display: none;
   margin-bottom: var(--space-lg);
   border-radius: var(--radius-md);
-  border: 1px solid rgba(196,146,42,0.3);
-  background: rgba(196,146,42,0.12);
+  border: 1px solid rgba(194,125,41,0.3);
+  background: rgba(194,125,41,0.12);
   color: #86611d;
   padding: var(--space-md);
   font-size: 13px;

@@ -227,7 +227,7 @@ fn main() {
                     .always_on_top(true)
                     .shadow(false)
                     .focused(false)
-                    .inner_size(500.0, 130.0)
+                    .inner_size(432.0, 84.0)
                     .build()?;
             let _ = overlay_window.set_ignore_cursor_events(true);
             overlay::apply_native_overlay_style(&overlay_window);
@@ -390,7 +390,7 @@ fn main() {
                     Err(e) => error!("Failed to set focus: {}", e),
                 }
                 info!("Attempting to set title...");
-                match window.set_title("VoiceMind") {
+                match window.set_title("") {
                     Ok(_) => info!("Main window title set successfully"),
                     Err(e) => error!("Failed to set title: {}", e),
                 }

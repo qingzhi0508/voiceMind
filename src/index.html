@@ -60,7 +60,17 @@
                   <p id="home-summary">&#x5c1a;&#x672a;&#x914d;&#x5bf9;&#x8bbe;&#x5907;&#x3002;&#x8bf7;&#x5237;&#x65b0;&#x4e8c;&#x7ef4;&#x7801;&#xff0c;&#x5e76;&#x7528; iPhone &#x626b;&#x7801;&#x5efa;&#x7acb;&#x8fde;&#x63a5;&#x3002;</p>
                 </div>
                 <div class="signal-radar" aria-hidden="true">
-                  <span></span><span></span><span></span>
+                  <span class="radar-ring"></span>
+                  <span class="radar-ring"></span>
+                  <span class="radar-dot"></span>
+                  <span class="radar-pulse radar-pulse--outer"></span>
+                  <span class="radar-pulse radar-pulse--inner"></span>
+                  <div class="radar-visualizer">
+                    <span class="radar-bar"></span>
+                    <span class="radar-bar"></span>
+                    <span class="radar-bar"></span>
+                    <span class="radar-bar"></span>
+                  </div>
                 </div>
               </div>
               <div class="grid2x2 hero-metrics">
@@ -550,6 +560,17 @@
     </div>
   </div>
 
+    <script>
+      // Debug: test if basic click events work
+      document.addEventListener('DOMContentLoaded', () => {
+        console.log('[DEBUG] DOM ready, nav items:', document.querySelectorAll('.nav-item').length);
+        document.querySelectorAll('.nav-item').forEach(item => {
+          item.addEventListener('click', (e) => {
+            console.log('[DEBUG] nav-item clicked:', item.dataset.page);
+          });
+        });
+      });
+    </script>
     <script type="module" src="./app/app.js"></script>
 </body>
 </html>

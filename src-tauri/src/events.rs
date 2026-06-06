@@ -75,18 +75,7 @@ impl EventEmitter {
                 text,
             };
 
-            if let Some(window) = handle.get_webview_window("overlay") {
-                let _ = crate::commands::sync_overlay_window(handle.clone());
-                crate::overlay::show_native_overlay(&window);
-
-                if let Ok(payload_json) = serde_json::to_string(&payload) {
-                    let script = format!(
-                        "window.__overlayUpdate && window.__overlayUpdate({});",
-                        payload_json
-                    );
-                    let _ = window.eval(&script);
-                }
-            }
+            self.show_overlay_on_main_thread(payload.clone());
 
             if let Err(e) = handle.emit_to("overlay", "overlay-state", payload) {
                 error!("Failed to emit overlay-state event: {}", e);
@@ -96,9 +85,33 @@ impl EventEmitter {
 
     fn hide_overlay(&self) {
         if let Some(ref handle) = self.app_handle {
-            if let Some(window) = handle.get_webview_window("overlay") {
-                crate::overlay::hide_native_overlay(&window);
-            }
+            let dispatch_handle = handle.clone();
+            let task_handle = handle.clone();
+            let _ = dispatch_handle.run_on_main_thread(move || {
+                let _ = crate::commands::hide_overlay_window_on_main_thread(&task_handle);
+            });
+        }
+    }
+
+    fn show_overlay_on_main_thread(&self, payload: OverlayStateEvent) {
+        if let Some(ref handle) = self.app_handle {
+            let dispatch_handle = handle.clone();
+            let task_handle = handle.clone();
+            let _ = dispatch_handle.run_on_main_thread(move || {
+                let Some(window) = task_handle.get_webview_window("overlay") else {
+                    return;
+                };
+
+                let _ = crate::commands::show_overlay_window_on_main_thread(&task_handle);
+
+                if let Ok(payload_json) = serde_json::to_string(&payload) {
+                    let script = format!(
+                        "window.__overlayUpdate && window.__overlayUpdate({});",
+                        payload_json
+                    );
+                    let _ = window.eval(&script);
+                }
+            });
         }
     }
 

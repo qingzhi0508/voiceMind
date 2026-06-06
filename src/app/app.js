@@ -9,15 +9,27 @@ import { check as checkForAppUpdate } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 
+console.log("[VM] Starting app, isTauri:", state.isTauri);
+console.log("[VM] Nav items found:", document.querySelectorAll(".nav-item").length);
+
 if (!state.isTauri) banner.style.display = "block";
 
-applyTheme(localStorage.getItem("voicemind_theme") || "light");
-initSpeechAsrLayout();
-applyI18n();
-bindNavigation({
-  onRecordsPage: () => refreshHistory(),
-  onPermissionsPage: () => checkAccessibilityPermission(),
-});
+try { applyTheme(localStorage.getItem("voicemind_theme") || "light"); console.log("[VM] applyTheme OK"); }
+catch(e) { console.error("[VM] applyTheme error:", e); }
+
+try { initSpeechAsrLayout(); console.log("[VM] initSpeechAsrLayout OK"); }
+catch(e) { console.error("[VM] initSpeechAsrLayout error:", e); }
+
+try { applyI18n(); console.log("[VM] applyI18n OK"); }
+catch(e) { console.error("[VM] applyI18n error:", e); }
+
+try {
+  bindNavigation({
+    onRecordsPage: () => refreshHistory(),
+    onPermissionsPage: () => checkAccessibilityPermission(),
+  });
+  console.log("[VM] bindNavigation OK");
+} catch(e) { console.error("[VM] bindNavigation error:", e); }
 bindSegmentedPickers({
   onDataFilterChange: filter => {
     state.dataFilter = filter;
@@ -909,7 +921,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         } catch (e) { console.error("load data dir:", e); }
         // Load Qwen3 status
         await loadQwen3Status();
-        await loadQwen3OnnxStatus();
+        try {
+          const onnxDownloaded = await invoke("check_qwen3_onnx_model", { modelSize: "0.6b" });
+          if (state.qwen3Models["0.6b"] && !state.qwen3Models["0.6b"].downloaded && onnxDownloaded) {
+            state.qwen3Models["0.6b"].downloaded = true;
+          }
+        } catch (e) { /* ONNX not available yet */ }
       } catch (e) { console.error("loadSettings", e); }
     }
 

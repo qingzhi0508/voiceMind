@@ -15,7 +15,8 @@ extern "C" {
 
 #[cfg(target_os = "macos")]
 use cocoa::base::id;
-use objc::{msg_send, class, sel, sel_impl};
+#[cfg(target_os = "macos")]
+use objc::{class, msg_send, sel, sel_impl};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboundDataRecord {
@@ -33,6 +34,13 @@ pub struct OverlayAnchor {
     pub y: i32,
     pub source: String,
 }
+
+const OVERLAY_BAR_WIDTH: i32 = 400;
+const OVERLAY_BAR_HEIGHT: i32 = 52;
+const OVERLAY_SHADOW_INSET: i32 = 16;
+const OVERLAY_WIDTH: i32 = OVERLAY_BAR_WIDTH + OVERLAY_SHADOW_INSET * 2;
+const OVERLAY_HEIGHT: i32 = OVERLAY_BAR_HEIGHT + OVERLAY_SHADOW_INSET * 2;
+const OVERLAY_BOTTOM_OFFSET: i32 = 48;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppDebugPaths {
@@ -1463,8 +1471,22 @@ pub async fn test_asr_connection(state: State<'_, AppState>) -> Result<String, S
 }
 
 #[tauri::command]
-pub fn show_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
-    let _ = sync_overlay_window(app.clone());
+pub async fn show_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
+    run_overlay_window_task(app, |app| show_overlay_window_on_main_thread(&app)).await
+}
+
+#[tauri::command]
+pub async fn hide_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
+    run_overlay_window_task(app, |app| hide_overlay_window_on_main_thread(&app)).await
+}
+
+#[tauri::command]
+pub async fn sync_overlay_window(app: tauri::AppHandle) -> Result<OverlayAnchor, String> {
+    run_overlay_window_task(app, |app| sync_overlay_window_on_main_thread(&app)).await
+}
+
+pub(crate) fn show_overlay_window_on_main_thread(app: &tauri::AppHandle) -> Result<(), String> {
+    let _ = sync_overlay_window_on_main_thread(app)?;
     let window = app
         .get_webview_window("overlay")
         .ok_or_else(|| "Overlay window not found".to_string())?;
@@ -1472,8 +1494,7 @@ pub fn show_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn hide_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn hide_overlay_window_on_main_thread(app: &tauri::AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("overlay")
         .ok_or_else(|| "Overlay window not found".to_string())?;
@@ -1481,27 +1502,62 @@ pub fn hide_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn sync_overlay_window(app: tauri::AppHandle) -> Result<OverlayAnchor, String> {
-    let anchor = get_overlay_anchor();
+pub(crate) fn sync_overlay_window_on_main_thread(
+    app: &tauri::AppHandle,
+) -> Result<OverlayAnchor, String> {
     let window = app
         .get_webview_window("overlay")
         .ok_or_else(|| "Overlay window not found".to_string())?;
+
+    #[cfg(target_os = "macos")]
+    if let Some((x, y)) = crate::overlay::position_native_overlay(
+        &window,
+        OVERLAY_WIDTH as f64,
+        OVERLAY_HEIGHT as f64,
+        OVERLAY_SHADOW_INSET as f64,
+        OVERLAY_BOTTOM_OFFSET as f64,
+    ) {
+        return Ok(OverlayAnchor {
+            x,
+            y,
+            source: "active_screen_bottom_center".to_string(),
+        });
+    }
+
+    let anchor = get_overlay_anchor();
     window
         .set_position(Position::Physical(PhysicalPosition::new(anchor.x, anchor.y)))
         .map_err(|e| e.to_string())?;
     Ok(anchor)
 }
 
+async fn run_overlay_window_task<T, F>(
+    app: tauri::AppHandle,
+    task: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(tauri::AppHandle) -> Result<T, String> + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+
+    app.run_on_main_thread(move || {
+        let _ = tx.send(task(handle));
+    })
+    .map_err(|e| e.to_string())?;
+
+    rx.await
+        .map_err(|_| "Overlay window task was cancelled".to_string())?
+}
+
 #[cfg(windows)]
 fn get_overlay_anchor() -> OverlayAnchor {
-    const OVERLAY_WIDTH: i32 = 500;
-
     unsafe {
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
         let x = (screen_w - OVERLAY_WIDTH) / 2;
-        let y = screen_h - (screen_h as f64 * 0.20).round() as i32;
+        let y = screen_h - OVERLAY_BOTTOM_OFFSET - OVERLAY_BAR_HEIGHT - OVERLAY_SHADOW_INSET;
         return OverlayAnchor {
             x,
             y,
@@ -1512,15 +1568,22 @@ fn get_overlay_anchor() -> OverlayAnchor {
 
 #[cfg(target_os = "macos")]
 fn get_overlay_anchor() -> OverlayAnchor {
-    const OVERLAY_WIDTH: i32 = 500;
-    let (screen_w, screen_h) = unsafe {
+    // Fallback only. The primary macOS path uses AppKit setFrameOrigin in
+    // overlay::position_native_overlay so it matches type4me's bottom-left
+    // coordinate system.
+    let (vis_x, vis_y, vis_w, vis_h) = unsafe {
         let screen: id = msg_send![class!(NSScreen), mainScreen];
-        let frame: cocoa::foundation::NSRect = msg_send![screen, frame];
-        (frame.size.width as i32, frame.size.height as i32)
+        let vis: cocoa::foundation::NSRect = msg_send![screen, visibleFrame];
+        (
+            vis.origin.x as i32,
+            vis.origin.y as i32,
+            vis.size.width as i32,
+            vis.size.height as i32,
+        )
     };
-    let x = (screen_w - OVERLAY_WIDTH) / 2;
-    let y = screen_h - (screen_h as f64 * 0.20).round() as i32;
-    OverlayAnchor { x, y, source: "screen_center".to_string() }
+    let x = vis_x + (vis_w - OVERLAY_WIDTH) / 2;
+    let y = vis_y + vis_h - OVERLAY_BOTTOM_OFFSET - OVERLAY_BAR_HEIGHT - OVERLAY_SHADOW_INSET;
+    OverlayAnchor { x, y, source: "screen_bottom_center".to_string() }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

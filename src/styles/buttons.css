@@ -31,11 +31,11 @@
 /* Primary — amber gradient */
 .btn.primary {
   color: #FFFFFF;
-  background: linear-gradient(180deg, #D4A84E, var(--accent));
-  box-shadow: 0 2px 8px rgba(196,146,42,0.25);
+  background: linear-gradient(180deg, var(--amber-400), var(--accent));
+  box-shadow: 0 2px 8px rgba(194,125,41,0.25);
 }
 .btn.primary:hover {
-  box-shadow: 0 4px 14px rgba(196,146,42,0.35);
+  box-shadow: 0 4px 14px rgba(194,125,41,0.35);
   filter: brightness(1.05);
 }
 
@@ -51,9 +51,9 @@
 
 /* Danger — red gradient */
 .btn.danger {
-  background: linear-gradient(180deg, #E05A4E, var(--accent-danger));
+  background: linear-gradient(180deg, #DE614D, var(--accent-danger));
   color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(204,71,56,0.20);
+  box-shadow: 0 2px 8px rgba(214,87,69,0.20);
 }
 
 /* Compact */
