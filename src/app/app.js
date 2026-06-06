@@ -136,14 +136,16 @@ async function playHistoryAudio(record) {
   else await audio.play();
 }
   async function triggerThirdPartyRecognition(record, container) {
+    // Show the input box FIRST so the target app can find a text field.
+    // Some apps won't start recognition if no input field is focused.
+    showManualRecognitionInput(record, container);
+
     try {
       await invoke("recognize_history_third_party", { id: record.id });
     } catch (e) {
       toast(`${t("records.recognizeFailed")}${e}`);
       return;
     }
-    // After audio playback + shortcut trigger, show input box for user to confirm result
-    showManualRecognitionInput(record, container);
   }
 
   function showManualRecognitionInput(record, container) {
