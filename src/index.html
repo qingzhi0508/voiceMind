@@ -10,23 +10,33 @@
 <body>
   <div class="app">
     <aside class="sidebar">
-      <div class="nav primary">
-        <button class="nav-item active" data-page="home"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>&#x9996;&#x9875;</span></button>
-        <button class="nav-item" data-page="records"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span><span>&#x8bb0;&#x5f55;</span></button>
-        <button class="nav-item" data-page="speech"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><span>&#x8bed;&#x97f3;</span></button>
-        <button class="nav-item" data-page="permissions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span>&#x6743;&#x9650;</span></button>
+      <div class="brand">
+        <img class="brand-icon" src="./assets/app-icon.png" alt="VoiceMind">
+        <div class="brand-copy">
+          <h1>VOICEMIND</h1>
+        </div>
       </div>
-      <div class="nav secondary">
-        <button class="nav-item" data-page="settings"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></span><span>&#x8bbe;&#x7f6e;</span></button>
-        <button class="nav-item" data-page="data"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></svg></span><span>&#x65e5;&#x5fd7;</span></button>
-        <button class="nav-item" data-page="about"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 1 1 4.8 2.4c-.9.6-1.4 1.1-1.4 2.1"/><path d="M12 17h.01"/></svg></span><span>&#x5173;&#x4e8e;</span></button>
+      <div class="nav-group">
+        <div class="nav primary">
+          <button class="nav-item active" data-page="home"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>首页</span></button>
+          <button class="nav-item" data-page="records"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span><span>记录</span></button>
+          <button class="nav-item" data-page="speech"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><span>语音</span></button>
+          <button class="nav-item" data-page="permissions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span>权限</span></button>
+        </div>
+      </div>
+      <div class="nav-group">
+        <div class="nav secondary">
+          <button class="nav-item" data-page="settings"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></span><span>设置</span></button>
+          <button class="nav-item" data-page="data"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></svg></span><span>日志</span></button>
+          <button class="nav-item" data-page="about"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 1 1 4.8 2.4c-.9.6-1.4 1.1-1.4 2.1"/><path d="M12 17h.01"/></svg></span><span>关于</span></button>
+        </div>
       </div>
       <div class="sidebar-status">
         <div class="sidebar-status-top">
           <span id="side-dot" class="dot"></span>
-          <strong id="side-title">&#x672a;&#x8fde;&#x63a5;</strong>
+          <strong id="side-title">未连接</strong>
         </div>
-        <p id="side-detail">&#x7b49;&#x5f85; iPhone &#x63a5;&#x5165;</p>
+        <p id="side-detail">等待 iPhone 接入</p>
       </div>
     </aside>
 
