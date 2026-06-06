@@ -22,6 +22,7 @@
         "visible": true,
         "focus": true,
         "decorations": true,
+        "titleBarStyle": "Overlay",
         "dataDirectory": "main"
       }
     ]

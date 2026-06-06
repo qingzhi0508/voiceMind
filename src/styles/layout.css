@@ -7,6 +7,7 @@
   grid-template-columns: var(--side) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
+  -webkit-app-region: drag;
 }
 
 .sidebar {
@@ -15,6 +16,7 @@
   gap: var(--space-md);
   height: 100vh;
   padding: 18px 14px;
+  padding-top: 38px; /* Space for macOS traffic lights */
   background: var(--card-bg);
   border-right: 1px solid var(--border);
   overflow: hidden;
@@ -29,6 +31,20 @@
   height: 100vh;
   padding: 0;
   overflow: hidden;
+}
+
+/* Interactive elements must not trigger window drag */
+.nav-item,
+.btn,
+button,
+input,
+select,
+textarea,
+a,
+[role="button"],
+.seg,
+.canvas {
+  -webkit-app-region: no-drag;
 }
 
 .canvas {
