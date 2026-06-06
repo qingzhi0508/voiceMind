@@ -1,0 +1,298 @@
+/* ============================================================
+   Records — Panel, history list, date groups, voice components
+   ============================================================ */
+
+.records-panel {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-md);
+  margin-bottom: 18px;
+}
+.records-toolbar {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) auto auto;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.records-search-wrap { min-width: 0; }
+.records-count {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 14px;
+  color: var(--text-secondary);
+}
+.records-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.records-batch-toolbar {
+  margin: var(--space-md) 0 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.records-batch-toolbar[hidden] { display: none !important; }
+.records-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+.records-filter-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* History list */
+.history-list {
+  display: grid;
+  gap: 18px;
+}
+.history-list .list {
+  gap: 10px;
+  margin-top: 0;
+}
+
+/* Date groups */
+.date-group { margin-bottom: 0; }
+.date-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 0;
+  color: var(--title);
+  font-size: 13px;
+  font-weight: 700;
+}
+.date-label::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+
+/* List items */
+.list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.item {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  padding: 14px;
+  align-items: stretch;
+  min-height: 112px;
+}
+.item.selectable { align-items: flex-start; }
+.item.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.item-check {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+}
+.item-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.item-main { min-width: 0; flex: 1; }
+.item-title {
+  color: var(--title);
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.item-detail {
+  color: var(--text-secondary);
+  line-height: 1.5;
+  font-size: 13px;
+  word-break: break-word;
+}
+.item-meta {
+  width: auto;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+  flex-shrink: 0;
+}
+.empty {
+  padding: var(--space-xl);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border);
+  color: var(--text-secondary);
+  background: var(--input-bg);
+  text-align: center;
+  font-size: 14px;
+}
+
+/* Voice record components */
+.voice-record {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  gap: 10px;
+}
+.voice-record-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.voice-title {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.voice-time {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.voice-message-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.voice-actions {
+  display: inline-flex;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.voice-bubble {
+  min-width: 108px;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md) 18px;
+  background: var(--card-bg);
+  color: var(--title);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  cursor: pointer;
+  font-size: 17px;
+}
+.voice-bubble:hover {
+  border-color: var(--accent);
+}
+.voice-bubble.playing {
+  background: rgba(77,158,89,0.16);
+  color: var(--accent-success);
+}
+.voice-play-icon {
+  width: 18px;
+  display: inline-flex;
+  justify-content: center;
+  font-size: 13px;
+}
+.voice-wave {
+  display: inline-block;
+  transform: rotate(180deg);
+  letter-spacing: -2px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.voice-duration {
+  font-weight: 600;
+  color: var(--title);
+}
+.voice-open {
+  min-height: 34px;
+  padding: 7px var(--space-md);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--title);
+  cursor: pointer;
+  font-size: 12px;
+}
+.voice-open:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.voice-open:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.voice-text {
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  background: var(--card-bg);
+  color: var(--title);
+  border: 1px solid var(--border);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.voice-text.placeholder {
+  color: var(--text-secondary);
+}
+.voice-manual-input { margin-top: var(--space-sm); }
+.voice-manual-input-field {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text-primary);
+  background: var(--card-bg);
+  outline: none;
+  box-sizing: border-box;
+}
+.voice-audio-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.data-dir-row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+/* Responsive */
+@media (max-width: 640px) {
+  .records-panel { padding: var(--space-md); }
+  .records-filter-row,
+  .voice-message-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .records-actions,
+  .voice-actions { justify-content: flex-start; }
+  .voice-actions .voice-open { flex: 1 1 auto; }
+  .voice-record-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .voice-time { white-space: normal; }
+}

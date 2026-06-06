@@ -1,0 +1,80 @@
+/* About hero */
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 40px 20px;
+  min-height: calc(100vh - 120px);
+  justify-content: center;
+}
+.about-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-md);
+  display: block;
+  object-fit: cover;
+  box-shadow: var(--shadow-lg);
+  margin-bottom: var(--space-lg);
+}
+.about-hero h2 {
+  margin: 0;
+  font-size: 28px;
+  color: var(--title);
+}
+.about-version {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.about-divider {
+  width: 60px;
+  height: 2px;
+  background: var(--border);
+  margin: 20px 0;
+  border-radius: 1px;
+}
+.about-desc {
+  color: var(--text-primary);
+  font-size: 16px;
+  margin: 0 0 20px;
+}
+.about-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Update result */
+.update-result {
+  margin-top: 20px;
+  width: 100%;
+  max-width: 400px;
+  text-align: left;
+}
+.update-result .update-card {
+  padding: var(--space-lg);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.update-result .update-card h4 {
+  margin: 0 0 var(--space-sm);
+  color: var(--title);
+  font-size: 15px;
+}
+.update-result .update-card p {
+  margin: 0 0 var(--space-md);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.update-result .update-status {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.update-result .update-status.checking { color: var(--accent); }
+.update-result .update-status.error { color: var(--accent-danger); }
+.update-result .update-status.up-to-date { color: var(--accent-success); }
