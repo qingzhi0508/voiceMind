@@ -1,0 +1,83 @@
+/* ============================================================
+   Base — Reset, typography, global styles
+   ============================================================ */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font);
+  color: var(--text-primary);
+  background: var(--page-bg);
+  overflow: hidden;
+  font-feature-settings: "ss01" 1, "cv01" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Page headings */
+.head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+.head h2 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.12;
+  color: var(--title);
+  font-weight: 700;
+}
+.head p {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  max-width: 640px;
+  line-height: 1.5;
+  font-size: 13px;
+}
+
+/* Eyebrow label */
+.eyebrow {
+  display: inline-flex;
+  margin-bottom: var(--space-sm);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Card group title — uppercase section headers */
+.card-group-title {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--text-tertiary);
+  margin-bottom: var(--space-sm);
+  padding-left: 2px;
+}
+
+/* Page toggle */
+.page { display: none; }
+.page.active { display: block; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1000;
+  max-width: 300px;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--title);
+  color: var(--card-bg);
+  font-size: 13px;
+  box-shadow: var(--shadow-lg);
+}
+
+body.modal-open { overflow: hidden; }
