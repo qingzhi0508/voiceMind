@@ -1,0 +1,119 @@
+/* ============================================================
+   Design Tokens — Warm Amber/Cream system
+   Inspired by type4me (TF) design system
+   ============================================================ */
+
+:root {
+  /* --- Color primitives --- */
+  --amber-400: #D4A84E;
+  --amber-500: #C4922A;
+  --amber-600: #A87A1E;
+
+  --cream-50:  #FAF7F2;
+  --cream-100: #F2EDE7;
+  --cream-200: #E8E0D6;
+
+  --warm-black: #1A1A1A;
+
+  --green-600: #4D9E59;
+  --red-600:   #CC4738;
+  --blue-600:  #3373BF;
+
+  /* --- Dark primitives --- */
+  --dark-bg:       #1C1917;
+  --dark-surface:  #292524;
+  --dark-card:     #302B28;
+  --dark-elevated: #3D3733;
+  --dark-text:     #F5F0EB;
+  --dark-text-2:   #B8AFA5;
+  --dark-text-3:   #8A7F73;
+
+  /* --- Semantic colors (light) --- */
+  --accent:         var(--amber-500);
+  --accent-hover:   var(--amber-600);
+  --accent-success: var(--green-600);
+  --accent-danger:  var(--red-600);
+  --accent-info:    var(--blue-600);
+  --accent-soft:    rgba(196, 146, 42, 0.12);
+
+  --page-bg:      var(--cream-100);
+  --card-bg:      var(--cream-50);
+  --input-bg:     var(--cream-200);
+  --sidebar-active: var(--warm-black);
+
+  --text-primary:   var(--warm-black);
+  --text-secondary: #3D3D3D;
+  --text-tertiary:  #6B6B6B;
+  --title:          var(--warm-black);
+  --border:         var(--cream-200);
+
+  /* --- Spacing --- */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+
+  /* --- Corner radii --- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+
+  /* --- Shadows --- */
+  --shadow-sm: 0 1px 2px rgba(26,26,26,0.04);
+  --shadow-md: 0 1px 2px rgba(26,26,26,0.04), 0 4px 12px rgba(26,26,26,0.06);
+  --shadow-lg: 0 8px 24px rgba(26,26,26,0.08), 0 20px 48px rgba(26,26,26,0.06);
+
+  /* --- Motion --- */
+  --ease-spring:     cubic-bezier(0.35, 1.4, 0.65, 1);
+  --ease-gentle:     cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-quick:  200ms;
+  --duration-normal: 350ms;
+
+  /* --- Layout --- */
+  --side: 216px;
+
+  /* --- Font --- */
+  --font: -apple-system, "SF Pro Display", "Segoe UI Variable",
+          "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+
+/* --- Dark theme overrides --- */
+[data-theme="dark"] {
+  --accent:         var(--amber-400);
+  --accent-hover:   var(--amber-500);
+  --accent-soft:    rgba(212, 168, 78, 0.14);
+
+  --page-bg:        var(--dark-bg);
+  --card-bg:        var(--dark-card);
+  --input-bg:       var(--dark-elevated);
+  --sidebar-active: #F5F0EB;
+
+  --text-primary:   var(--dark-text);
+  --text-secondary: var(--dark-text-2);
+  --text-tertiary:  var(--dark-text-3);
+  --title:          var(--dark-text);
+  --border:         var(--dark-elevated);
+
+  --shadow-sm:  0 1px 2px rgba(0,0,0,0.16);
+  --shadow-md:  0 2px 4px rgba(0,0,0,0.2), 0 8px 24px rgba(0,0,0,0.18);
+  --shadow-lg:  0 12px 32px rgba(0,0,0,0.24), 0 24px 64px rgba(0,0,0,0.2);
+}
+
+/* Legacy aliases — referenced by JS-injected inline styles */
+:root {
+  --pageBg:            var(--page-bg);
+  --primaryText:       var(--text-primary);
+  --secondaryText:     var(--text-secondary);
+  --text-secondary:    var(--text-secondary);
+  --secondaryBackground: var(--input-bg);
+  --accentGreen:       var(--accent-success);
+  --accentRed:         var(--accent-danger);
+  --accentOrange:      var(--amber-500);
+  --accentInk:         var(--accent-info);
+  --canvasBg:          var(--card-bg);
+  --canvasBorder:      var(--border);
+  --cardSurface:       var(--card-bg);
+  --cardBorder:        var(--border);
+  --softSurface:       var(--input-bg);
+}
