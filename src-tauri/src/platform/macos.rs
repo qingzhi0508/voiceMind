@@ -4,17 +4,23 @@
 //! and Apple Speech Recognition for macOS.
 
 use cocoa::appkit::NSPasteboard;
-use cocoa::base::{id, nil};
+use cocoa::base::{id, nil, YES};
 use objc::{msg_send, class, sel, sel_impl};
+use objc::runtime::{Object, BOOL};
 use cocoa::foundation::{NSData, NSString, NSUInteger};
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::Ordering;
 use tracing::{error, info, warn};
 
 use super::types::*;
+
+extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+}
 
 // ---------------------------------------------------------------------------
 // Clipboard helpers (NSPasteboard)
@@ -83,6 +89,13 @@ impl TextInjector {
             text.len()
         );
 
+        if !accessibility_trusted() {
+            return Err(
+                "macOS Accessibility permission is required for text injection. Grant VoiceMind in System Settings > Privacy & Security > Accessibility."
+                    .to_string(),
+            );
+        }
+
         let start_time = std::time::Instant::now();
 
         let result = match self.method {
@@ -136,6 +149,10 @@ impl TextInjector {
 
         Ok(())
     }
+}
+
+fn accessibility_trusted() -> bool {
+    unsafe { AXIsProcessTrusted() }
 }
 
 // ---------------------------------------------------------------------------
@@ -254,70 +271,200 @@ pub fn simulate_undo() {
 
 /// Recognize speech from an audio file using the Apple Speech framework (SFSpeechRecognizer).
 ///
-/// This function writes a Swift script to a temp file, executes it with `/usr/bin/swift`,
-/// and parses the stdout for the recognized text. It is synchronous and blocking.
+/// This runs Speech.framework in the VoiceMind process so macOS TCC attributes the
+/// permission request to the app bundle instead of a transient `/usr/bin/swift` process.
 pub fn recognize_with_apple_speech(audio_path: &str, language: &str) -> Result<String, String> {
-    use std::io::Write;
-
     let locale = if language.trim().is_empty() || language == "auto" {
         "zh-CN".to_string()
     } else {
         language.to_string()
     };
 
-    let script_path = std::env::temp_dir().join(format!(
-        "voicemind_apple_speech_{}.swift",
-        uuid::Uuid::new_v4()
-    ));
+    recognize_with_apple_speech_in_process(audio_path, &locale)
+}
 
-    let script = r#"
-import Foundation
-import Speech
-let audioPath = CommandLine.arguments[1]
-let localeId = CommandLine.arguments[2]
-let semaphore = DispatchSemaphore(value: 0)
-var finalText = ""
-var finalError: String? = nil
-SFSpeechRecognizer.requestAuthorization { status in
-    guard status == .authorized else { finalError = "Apple Speech authorization denied"; semaphore.signal(); return }
-    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else { finalError = "Apple Speech recognizer unavailable"; semaphore.signal(); return }
-    let request = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: audioPath))
-    request.shouldReportPartialResults = false
-    recognizer.recognitionTask(with: request) { result, error in
-        if let result = result, result.isFinal { finalText = result.bestTranscription.formattedString; semaphore.signal() }
-        else if let error = error { finalError = error.localizedDescription; semaphore.signal() }
+fn apple_speech_backend_name() -> &'static str {
+    "speech-framework-in-process"
+}
+
+#[derive(Default)]
+struct SpeechWaitState {
+    done: bool,
+    text: String,
+    error: Option<String>,
+}
+
+fn recognize_with_apple_speech_in_process(audio_path: &str, locale: &str) -> Result<String, String> {
+    use block::ConcreteBlock;
+
+    if !std::path::Path::new(audio_path).exists() {
+        return Err(format!("Apple Speech audio file does not exist: {}", audio_path));
+    }
+
+    unsafe {
+        let auth_status: i64 = msg_send![class!(SFSpeechRecognizer), authorizationStatus];
+        if auth_status != 3 {
+            request_speech_authorization()?;
+        }
+    }
+
+    let state = Arc::new((Mutex::new(SpeechWaitState::default()), Condvar::new()));
+    let callback_state = state.clone();
+
+    let recognition_block = ConcreteBlock::new(move |result: id, error_obj: id| {
+        if error_obj != nil {
+            let message = ns_error_description(error_obj)
+                .unwrap_or_else(|| "Apple Speech recognition failed".to_string());
+            let (lock, cvar) = &*callback_state;
+            if let Ok(mut guard) = lock.lock() {
+                guard.error = Some(message);
+                guard.done = true;
+                cvar.notify_one();
+            }
+            return;
+        }
+
+        if result == nil {
+            return;
+        }
+
+        unsafe {
+            let is_final: BOOL = msg_send![result, isFinal];
+            if is_final != YES {
+                return;
+            }
+
+            let transcription: id = msg_send![result, bestTranscription];
+            let formatted: id = msg_send![transcription, formattedString];
+            let text = ns_string_to_string(formatted).unwrap_or_default();
+            let (lock, cvar) = &*callback_state;
+            if let Ok(mut guard) = lock.lock() {
+                guard.text = text;
+                guard.done = true;
+                cvar.notify_one();
+            }
+        }
+    })
+    .copy();
+
+    unsafe {
+        let locale_id = ns_string(locale);
+        let locale_obj: id = msg_send![class!(NSLocale), alloc];
+        let locale_obj: id = msg_send![locale_obj, initWithLocaleIdentifier: locale_id];
+        let recognizer: id = msg_send![class!(SFSpeechRecognizer), alloc];
+        let recognizer: id = msg_send![recognizer, initWithLocale: locale_obj];
+
+        if recognizer == nil {
+            return Err(format!("Apple Speech recognizer unavailable for locale {}", locale));
+        }
+
+        let available: BOOL = msg_send![recognizer, isAvailable];
+        if available != YES {
+            return Err("Apple Speech recognizer is not available".to_string());
+        }
+
+        let path = ns_string(audio_path);
+        let url: id = msg_send![class!(NSURL), fileURLWithPath: path];
+        let request: id = msg_send![class!(SFSpeechURLRecognitionRequest), alloc];
+        let request: id = msg_send![request, initWithURL: url];
+        let _: () = msg_send![request, setShouldReportPartialResults: false];
+        let _task: id = msg_send![recognizer, recognitionTaskWithRequest: request resultHandler: &*recognition_block];
+    }
+
+    let (lock, cvar) = &*state;
+    let guard = lock
+        .lock()
+        .map_err(|_| "Apple Speech wait state lock poisoned".to_string())?;
+    let (guard, timeout) = cvar
+        .wait_timeout_while(guard, std::time::Duration::from_secs(45), |state| !state.done)
+        .map_err(|_| "Apple Speech wait state lock poisoned".to_string())?;
+
+    if timeout.timed_out() && !guard.done {
+        return Err("Apple Speech timed out waiting for recognition result".to_string());
+    }
+
+    if let Some(error) = guard.error.clone() {
+        return Err(error);
+    }
+
+    Ok(guard.text.trim().to_string())
+}
+
+fn request_speech_authorization() -> Result<(), String> {
+    use block::ConcreteBlock;
+
+    let state = Arc::new((Mutex::new(None::<i64>), Condvar::new()));
+    let callback_state = state.clone();
+    let block = ConcreteBlock::new(move |status: i64| {
+        let (lock, cvar) = &*callback_state;
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some(status);
+            cvar.notify_one();
+        }
+    })
+    .copy();
+
+    unsafe {
+        let _: () = msg_send![class!(SFSpeechRecognizer), requestAuthorization: &*block];
+    }
+
+    let (lock, cvar) = &*state;
+    let guard = lock
+        .lock()
+        .map_err(|_| "Apple Speech authorization lock poisoned".to_string())?;
+    let (guard, timeout) = cvar
+        .wait_timeout_while(guard, std::time::Duration::from_secs(30), |status| status.is_none())
+        .map_err(|_| "Apple Speech authorization lock poisoned".to_string())?;
+
+    if timeout.timed_out() {
+        return Err("Apple Speech authorization timed out".to_string());
+    }
+
+    match *guard {
+        Some(3) => Ok(()),
+        Some(1) => Err("Apple Speech authorization denied".to_string()),
+        Some(2) => Err("Apple Speech authorization restricted".to_string()),
+        Some(0) => Err("Apple Speech authorization was not determined".to_string()),
+        Some(status) => Err(format!("Apple Speech authorization failed with status {}", status)),
+        None => Err("Apple Speech authorization did not complete".to_string()),
     }
 }
-_ = semaphore.wait(timeout: .now() + 45)
-if let error = finalError { FileHandle.standardError.write(error.data(using: .utf8)!); exit(1) }
-print(finalText)
-"#;
 
-    {
-        let mut file = std::fs::File::create(&script_path)
-            .map_err(|e| format!("Failed to create Apple Speech script: {}", e))?;
-        file.write_all(script.as_bytes())
-            .map_err(|e| format!("Failed to write Apple Speech script: {}", e))?;
+fn ns_error_description(error_obj: id) -> Option<String> {
+    if error_obj == nil {
+        return None;
     }
 
-    let output = std::process::Command::new("/usr/bin/swift")
-        .arg(&script_path)
-        .arg(audio_path)
-        .arg(&locale)
-        .output()
-        .map_err(|e| format!("Failed to start Apple Speech: {}", e))?;
+    unsafe {
+        let localized: id = msg_send![error_obj, localizedDescription];
+        ns_string_to_string(localized)
+    }
+}
 
-    // Clean up the temp script
-    let _ = std::fs::remove_file(&script_path);
+fn ns_string(value: &str) -> id {
+    unsafe { NSString::alloc(nil).init_str(value) }
+}
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Apple Speech failed".to_string()
-        } else {
-            stderr
-        });
+fn ns_string_to_string(value: id) -> Option<String> {
+    if value == nil {
+        return None;
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    unsafe {
+        let utf8: *const std::os::raw::c_char = msg_send![value, UTF8String];
+        if utf8.is_null() {
+            return None;
+        }
+        Some(std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apple_speech_backend_name;
+
+    #[test]
+    fn apple_speech_uses_in_process_framework_backend() {
+        assert_eq!(apple_speech_backend_name(), "speech-framework-in-process");
+    }
 }

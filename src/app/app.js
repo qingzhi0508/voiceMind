@@ -14,7 +14,10 @@ if (!state.isTauri) banner.style.display = "block";
 applyTheme(localStorage.getItem("voicemind_theme") || "light");
 initSpeechAsrLayout();
 applyI18n();
-bindNavigation({ onRecordsPage: () => refreshHistory() });
+bindNavigation({
+  onRecordsPage: () => refreshHistory(),
+  onPermissionsPage: () => checkAccessibilityPermission(),
+});
 bindSegmentedPickers({
   onDataFilterChange: filter => {
     state.dataFilter = filter;
@@ -29,6 +32,7 @@ bindSegmentedPickers({
     renderDevices();
     renderActivity();
     renderEngineSelection();
+    renderPermissionStatus(state.accessibilityStatus || "checking");
     renderQwen3ModelCards();
     renderUpdateResult(state.updateInfo ? "available" : "idle");
   },
@@ -963,24 +967,111 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
 
     /* ===== Qwen3 ASR ===== */
     // Accessibility permission check for macOS
-    async function checkAccessibilityPermission() {
-      if (!state.isTauri) return;
-      // Only check on macOS
+    function renderPermissionStatus(status) {
+      state.accessibilityStatus = status;
+      const box = document.getElementById("permission-status");
+      const icon = document.getElementById("permission-icon");
+      const label = document.getElementById("permission-label");
+      const description = document.getElementById("permission-description");
+      if (!box || !icon || !label || !description) return;
+
+      const normalized = status === "granted" || status === "authorized" ? "granted"
+        : status === "denied" ? "denied"
+        : status === "preview" ? "preview"
+        : status === "unsupported" ? "unsupported"
+        : "checking";
+
+      box.classList.remove("granted", "denied", "checking");
+      if (normalized === "granted" || normalized === "preview" || normalized === "unsupported") {
+        box.classList.add("granted");
+        icon.textContent = "\u2713";
+        label.textContent = normalized === "preview" ? t("permissions.previewAuthorized") : t("permissions.authorized");
+        description.textContent = normalized === "preview"
+          ? t("permissions.previewDescription")
+          : normalized === "unsupported"
+            ? t("permissions.unsupportedDescription")
+            : t("permissions.authorizedDescription");
+        return;
+      }
+
+      if (normalized === "denied") {
+        box.classList.add("denied");
+        icon.textContent = "!";
+        label.textContent = t("permissions.denied");
+        description.textContent = t("permissions.deniedDescription");
+        return;
+      }
+
+      box.classList.add("checking");
+      icon.textContent = "...";
+      label.textContent = t("permissions.checking");
+      description.textContent = t("permissions.checkingDescription");
+    }
+
+    function isMacPlatform() {
       try {
         const platform = navigator.platform || "";
-        if (platform.indexOf("Mac") === -1 && platform.indexOf("macOS") === -1) return;
-      } catch (_) { return; }
+        return platform.indexOf("Mac") !== -1 || platform.indexOf("macOS") !== -1;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function renderPermissionAppPaths(paths = {}) {
+      const bundleEl = document.getElementById("permission-app-bundle-path");
+      const exeEl = document.getElementById("permission-app-exe-path");
+      if (!bundleEl || !exeEl) return;
+
+      bundleEl.textContent = paths.bundle_path || t("permissions.pathUnavailable");
+      exeEl.textContent = paths.exe_path || t("permissions.pathUnavailable");
+    }
+
+    async function loadPermissionAppPaths() {
+      if (!state.isTauri) {
+        renderPermissionAppPaths({});
+        return;
+      }
+
+      try {
+        const paths = await invoke("get_app_debug_paths");
+        state.appDebugPaths = paths;
+        renderPermissionAppPaths(paths);
+      } catch (e) {
+        console.error("Failed to load app debug paths:", e);
+        renderPermissionAppPaths({});
+      }
+    }
+
+    async function checkAccessibilityPermission({ showToast = false } = {}) {
+      await loadPermissionAppPaths();
+
+      if (!state.isTauri) {
+        renderPermissionStatus("preview");
+        if (showToast) toast(t("permissions.previewAuthorized"));
+        return "preview";
+      }
+
+      if (!isMacPlatform()) {
+        renderPermissionStatus("unsupported");
+        return "unsupported";
+      }
+
+      renderPermissionStatus("checking");
 
       try {
         const status = await invoke("get_accessibility_status");
+        const normalized = status === "granted" || status === "authorized" ? "granted"
+          : status === "denied" ? "denied"
+          : "checking";
+        renderPermissionStatus(normalized);
+
         const banner = document.getElementById("accessibility-banner");
         const btn = document.getElementById("open-accessibility-btn");
-        if (!banner) return;
 
-        if (status === "denied") {
+        if (banner && normalized === "denied") {
           banner.hidden = false;
           banner.classList.remove("granted");
-        } else {
+        } else if (banner) {
           banner.hidden = true;
         }
 
@@ -993,8 +1084,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           });
           btn._listenerAdded = true;
         }
+        if (showToast) toast(`${t("permissions.title")}: ${normalized === "granted" ? t("permissions.authorized") : t("permissions.denied")}`);
+        return normalized;
       } catch (e) {
         console.error("Failed to check accessibility:", e);
+        if (showToast) toast(`\u68c0\u67e5\u5931\u8d25: ${e}`);
+        return "unknown";
       }
     }
 
@@ -1600,18 +1695,13 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     document.getElementById("data-search").addEventListener("input", () => renderActivity());
 
     document.getElementById("btn-check-perm").addEventListener("click", async () => {
-      if (!state.isTauri) { toast("\u5df2\u6388\u6743\uff08\u9884\u89c8\u6a21\u5f0f\uff09"); return; }
-      try {
-        const s = await invoke("get_accessibility_status");
-        toast(`\u6743\u9650\u72b6\u6001: ${s}`);
-      } catch (e) {
-        toast(`\u68c0\u67e5\u5931\u8d25: ${e}`);
-      }
+      await checkAccessibilityPermission({ showToast: true });
     });
     document.getElementById("btn-open-settings").addEventListener("click", async () => {
       if (!state.isTauri) { toast("\u4ec5\u684c\u9762\u7aef\u53ef\u7528"); return; }
       try {
         await invoke("open_accessibility_settings");
+        toast(t("permissions.deniedDescription"));
       } catch (e) {
         toast(`\u6253\u5f00\u5931\u8d25: ${e}`);
       }
@@ -1891,4 +1981,3 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       catch (e) { console.warn("init: event listeners failed, polling only:", e); }
     }
     init();
-

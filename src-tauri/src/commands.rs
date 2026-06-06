@@ -34,6 +34,12 @@ pub struct OverlayAnchor {
     pub source: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AppDebugPaths {
+    pub exe_path: String,
+    pub bundle_path: Option<String>,
+}
+
 fn is_valid_local_ip(ip: &str) -> bool {
     // Filter out invalid/loopback/link-local IPs
     // Real network IPs (including 172.20.x.x, 192.168.x.x, 10.x.x.x) are accepted
@@ -1096,46 +1102,11 @@ try {
 
 #[cfg(target_os = "macos")]
 async fn recognize_with_system_speech(audio_path: String, language: String) -> Result<String, String> {
-    use std::io::Write;
-    let locale = if language.trim().is_empty() || language == "auto" { "zh-CN".to_string() } else { language };
-    let script_path = std::env::temp_dir().join(format!("voicemind_apple_speech_{}.swift", uuid::Uuid::new_v4()));
-    let script = r#"
-import Foundation
-import Speech
-let audioPath = CommandLine.arguments[1]
-let localeId = CommandLine.arguments[2]
-let semaphore = DispatchSemaphore(value: 0)
-var finalText = ""
-var finalError: String? = nil
-SFSpeechRecognizer.requestAuthorization { status in
-    guard status == .authorized else { finalError = "Apple Speech authorization denied"; semaphore.signal(); return }
-    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else { finalError = "Apple Speech recognizer unavailable"; semaphore.signal(); return }
-    let request = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: audioPath))
-    request.shouldReportPartialResults = false
-    recognizer.recognitionTask(with: request) { result, error in
-        if let result = result, result.isFinal { finalText = result.bestTranscription.formattedString; semaphore.signal() }
-        else if let error = error { finalError = error.localizedDescription; semaphore.signal() }
-    }
-}
-_ = semaphore.wait(timeout: .now() + 45)
-if let error = finalError { FileHandle.standardError.write(error.data(using: .utf8)!); exit(1) }
-print(finalText)
-"#;
-    let mut file = std::fs::File::create(&script_path).map_err(|e| format!("Failed to create Apple Speech script: {}", e))?;
-    file.write_all(script.as_bytes()).map_err(|e| format!("Failed to write Apple Speech script: {}", e))?;
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(60),
-        tokio::process::Command::new("/usr/bin/swift").arg(&script_path).arg(&audio_path).arg(locale).output(),
-    )
+    tokio::task::spawn_blocking(move || {
+        crate::platform::recognize_with_apple_speech(&audio_path, &language)
+    })
     .await
-    .map_err(|_| "Apple Speech timed out".to_string())?
-    .map_err(|e| format!("Failed to start Apple Speech: {}", e))?;
-    let _ = std::fs::remove_file(&script_path);
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() { "Apple Speech failed".to_string() } else { stderr });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    .map_err(|e| format!("Apple Speech task failed: {}", e))?
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -1425,6 +1396,26 @@ pub async fn clear_inbound_data_records(state: State<'_, AppState>) -> Result<()
 #[tauri::command]
 pub fn get_version(app: tauri::AppHandle) -> String {
     app.config().version.clone().unwrap_or_else(|| "0.0.0".to_string())
+}
+
+#[tauri::command]
+pub fn get_app_debug_paths() -> Result<AppDebugPaths, String> {
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Failed to get current executable path: {}", e))?;
+
+    #[cfg(target_os = "macos")]
+    let bundle_path = exe
+        .ancestors()
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("app"))
+        .map(|path| path.to_string_lossy().to_string());
+
+    #[cfg(not(target_os = "macos"))]
+    let bundle_path = None;
+
+    Ok(AppDebugPaths {
+        exe_path: exe.to_string_lossy().to_string(),
+        bundle_path,
+    })
 }
 
 #[tauri::command]

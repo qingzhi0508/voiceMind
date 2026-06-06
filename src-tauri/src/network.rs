@@ -2571,8 +2571,21 @@ async fn handle_audio_end(
             // Run injection in spawn_blocking to avoid blocking read_loop
             // (which must stay responsive to ping/pong heartbeats from iOS)
             let inject_text = t.clone();
+            let injection_emitter = event_emitter.clone();
             tokio::task::spawn_blocking(move || {
-                crate::injection::inject_text_with_fallback(&inject_text).ok();
+                if let Err(error) = crate::injection::inject_text_with_fallback(&inject_text) {
+                    error!("Text injection failed after ASR result: {}", error);
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.block_on(async move {
+                            let emitter = injection_emitter.lock().await;
+                            emitter.emit_error(
+                                "text_injection_failed".to_string(),
+                                format!("文字注入失败: {}", error),
+                                true,
+                            );
+                        });
+                    }
+                }
             });
             let mut store = history_store.lock().await;
             store.add_with_audio(

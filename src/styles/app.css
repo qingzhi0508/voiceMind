@@ -242,9 +242,17 @@
     .about-desc { color: var(--primaryText); font-size: 16px; margin: 0 0 20px; }
 
     /* Permission status */
-    .perm-status { display: flex; align-items: center; gap: 10px; padding: 16px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.2); margin-bottom: 12px; }
-    .perm-icon { font-size: 20px; color: var(--accentGreen); }
-    .perm-label { font-weight: 600; color: var(--accentGreen); }
+    .perm-status { display: flex; align-items: center; gap: 10px; padding: 16px; border-radius: 12px; margin-bottom: 12px; background: rgba(115,115,115,0.08); border: 1px solid rgba(115,115,115,0.2); color: var(--secondaryText); }
+    .perm-status.granted { background: rgba(34,197,94,0.08); border-color: rgba(34,197,94,0.2); color: var(--accentGreen); }
+    .perm-status.denied { background: rgba(217,151,30,0.12); border-color: rgba(217,151,30,0.32); color: #86611d; }
+    .perm-status.checking { background: rgba(115,115,115,0.08); border-color: rgba(115,115,115,0.2); color: var(--secondaryText); }
+    .perm-icon { font-size: 20px; color: currentColor; }
+    .perm-label { font-weight: 600; color: currentColor; }
+    .perm-paths { margin: 14px 0; border: 1px solid var(--cardBorder); border-radius: 8px; background: var(--softSurface); overflow: hidden; }
+    .perm-path-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 12px; border-top: 1px solid var(--cardBorder); }
+    .perm-path-row:first-child { border-top: 0; }
+    .perm-path-label { color: var(--secondaryText); font-size: 12px; line-height: 1.4; }
+    .perm-path-value { display: block; color: var(--title); font-size: 12px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; background: transparent; }
 
     /* Preview (note) */
     .preview { min-height: 120px; margin-top: 14px; border-radius: 12px; border: 1px solid var(--cardBorder); background: var(--softSurface); padding: 14px; color: var(--title); line-height: 1.7; white-space: pre-wrap; word-break: break-word; font-size: 14px; }

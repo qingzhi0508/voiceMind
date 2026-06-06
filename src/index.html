@@ -343,11 +343,21 @@
           <div class="head"><div><h2>&#x6743;&#x9650;</h2><p>&#x6587;&#x672c;&#x6ce8;&#x5165;&#x6240;&#x9700;&#x7684;&#x6743;&#x9650;</p></div></div>
           <div class="card">
             <h3>&#x8f85;&#x52a9;&#x529f;&#x80fd;&#x6743;&#x9650;</h3>
-            <div class="perm-status">
-              <span class="perm-icon">&#10003;</span>
-              <span class="perm-label">&#x72b6;&#x6001;: &#x5df2;&#x6388;&#x6743;</span>
+            <div id="permission-status" class="perm-status checking">
+              <span id="permission-icon" class="perm-icon">...</span>
+              <span id="permission-label" class="perm-label">&#x72b6;&#x6001;: &#x68c0;&#x67e5;&#x4e2d;</span>
             </div>
-            <p>&#x952e;&#x76d8;&#x6ce8;&#x5165;&#x901a;&#x8fc7;&#x7cfb;&#x7edf; API &#x5b9e;&#x73b0;&#xff0c;&#x65e0;&#x9700;&#x989d;&#x5916;&#x6743;&#x9650;&#x6388;&#x4e88;&#x3002;</p>
+            <p id="permission-description">&#x81ea;&#x52a8;&#x6ce8;&#x5165;&#x4f1a;&#x901a;&#x8fc7;&#x526a;&#x8d34;&#x677f;&#x548c; Cmd+V &#x6a21;&#x62df;&#x6309;&#x952e;&#x5b8c;&#x6210;&#xff0c;&#x9700;&#x8981;&#x5728; macOS &#x8f85;&#x52a9;&#x529f;&#x80fd;&#x4e2d;&#x6388;&#x6743; VoiceMind&#x3002;</p>
+            <div class="perm-paths">
+              <div class="perm-path-row">
+                <span id="permission-app-bundle-label" class="perm-path-label">App Bundle</span>
+                <code id="permission-app-bundle-path" class="perm-path-value">-</code>
+              </div>
+              <div class="perm-path-row">
+                <span id="permission-app-exe-label" class="perm-path-label">Executable</span>
+                <code id="permission-app-exe-path" class="perm-path-value">-</code>
+              </div>
+            </div>
             <div class="toolbar">
               <button id="btn-check-perm" class="btn secondary" type="button">&#x68c0;&#x67e5;&#x72b6;&#x6001;</button>
               <button id="btn-open-settings" class="btn secondary" type="button">&#x6253;&#x5f00;&#x7cfb;&#x7edf;&#x8bbe;&#x7f6e;</button>
