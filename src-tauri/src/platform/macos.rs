@@ -12,6 +12,7 @@ use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::Ordering;
 use tracing::{error, info, warn};
@@ -304,6 +305,15 @@ fn recognize_with_apple_speech_in_process(audio_path: &str, locale: &str) -> Res
     unsafe {
         let auth_status: i64 = msg_send![class!(SFSpeechRecognizer), authorizationStatus];
         if auth_status != 3 {
+            let exe_path = std::env::current_exe()
+                .map_err(|e| format!("Failed to inspect VoiceMind executable path: {}", e))?;
+            let parent_pid = current_parent_pid();
+            if !can_request_speech_authorization_in_context(&exe_path, parent_pid) {
+                return Err(format!(
+                    "Apple Speech local ASR requires launching VoiceMind.app from Finder or `open`, not the direct executable at {}. Start the packaged app once so macOS can show the Speech Recognition permission prompt safely.",
+                    exe_path.display()
+                ));
+            }
             request_speech_authorization()?;
         }
     }
@@ -428,6 +438,19 @@ fn request_speech_authorization() -> Result<(), String> {
         Some(status) => Err(format!("Apple Speech authorization failed with status {}", status)),
         None => Err("Apple Speech authorization did not complete".to_string()),
     }
+}
+
+fn current_parent_pid() -> u32 {
+    unsafe { libc::getppid() as u32 }
+}
+
+fn can_request_speech_authorization_in_context(exe_path: &Path, parent_pid: u32) -> bool {
+    parent_pid == 1 && exe_path.ancestors().any(is_app_bundle_path)
+}
+
+fn is_app_bundle_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == std::ffi::OsStr::new("app"))
 }
 
 fn ns_error_description(error_obj: id) -> Option<String> {

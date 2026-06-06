@@ -40,27 +40,75 @@ function readPlist(file) {
   }
 }
 
+function resolvePlistTarget(input) {
+  const targetPath = path.resolve(input);
+  const stats = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
+
+  if (!stats) {
+    fail(`Missing plist target: ${targetPath}`);
+  }
+
+  if (!stats.isDirectory()) {
+    return { plistPath: targetPath, appPath: null };
+  }
+
+  if (path.extname(targetPath) !== ".app") {
+    fail(`Expected a plist file or .app bundle, got directory: ${targetPath}`);
+  }
+
+  return {
+    plistPath: path.join(targetPath, "Contents", "Info.plist"),
+    appPath: targetPath,
+  };
+}
+
+function checkPrivacyKeys(plistPath) {
+  const plist = readPlist(plistPath);
+  for (const key of requiredKeys) {
+    if (typeof plist[key] !== "string" || plist[key].trim() === "") {
+      fail(`Missing non-empty ${key} in ${plistPath}.`);
+    }
+  }
+}
+
+function checkAppSignature(appPath) {
+  const result = spawnSync("codesign", ["-dv", "--verbose=4", appPath], {
+    encoding: "utf8",
+  });
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+
+  if (result.status !== 0) {
+    fail(`Failed to inspect app signature for ${appPath}: ${output.trim()}`);
+  }
+
+  if (output.includes("Info.plist=not bound")) {
+    fail(`App signature does not bind Info.plist: ${appPath}`);
+  }
+
+  if (!/Info\.plist entries=\d+/.test(output)) {
+    fail(`App signature does not report bound Info.plist entries: ${appPath}`);
+  }
+}
+
 const config = readJson(tauriConfigPath);
 const configuredPlist = config.bundle?.macOS?.infoPlist;
 if (configuredPlist !== "Info.plist") {
   fail('Expected tauri.conf.json bundle.macOS.infoPlist to be "Info.plist".');
 }
 
-const plist = readPlist(sourcePlistPath);
-for (const key of requiredKeys) {
-  if (typeof plist[key] !== "string" || plist[key].trim() === "") {
-    fail(`Missing non-empty ${key} in ${sourcePlistPath}.`);
-  }
+const signingIdentity = config.bundle?.macOS?.signingIdentity;
+if (signingIdentity !== "-") {
+  fail('Expected tauri.conf.json bundle.macOS.signingIdentity to be "-".');
 }
+
+checkPrivacyKeys(sourcePlistPath);
 
 const appPlistArg = process.argv[2];
 if (appPlistArg) {
-  const appPlistPath = path.resolve(appPlistArg);
-  const appPlist = readPlist(appPlistPath);
-  for (const key of requiredKeys) {
-    if (typeof appPlist[key] !== "string" || appPlist[key].trim() === "") {
-      fail(`Missing non-empty ${key} in ${appPlistPath}.`);
-    }
+  const { plistPath, appPath } = resolvePlistTarget(appPlistArg);
+  checkPrivacyKeys(plistPath);
+  if (appPath) {
+    checkAppSignature(appPath);
   }
 }
 

@@ -9,17 +9,27 @@
 <body>
   <div id="overlay-shell" class="overlay-shell state-listening">
     <div class="recognition-bar">
+      <!-- Animated border glow layer -->
+      <div class="bar-glow"></div>
+      <!-- Scanning line -->
+      <div class="bar-scanline"></div>
+      <!-- Content -->
       <div class="bar-indicator">
         <span class="indicator-dot"></span>
-        <span class="indicator-pulse indicator-pulse--outer"></span>
-        <span class="indicator-pulse indicator-pulse--inner"></span>
+        <span class="indicator-ring indicator-ring--1"></span>
+        <span class="indicator-ring indicator-ring--2"></span>
+        <span class="indicator-ring indicator-ring--3"></span>
       </div>
       <div class="bar-visualizer">
         <span class="viz-bar"></span>
         <span class="viz-bar"></span>
         <span class="viz-bar"></span>
         <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
+        <span class="viz-bar"></span>
       </div>
+      <div class="bar-divider"></div>
       <div id="overlay-text" class="recognition-text"></div>
     </div>
   </div>
