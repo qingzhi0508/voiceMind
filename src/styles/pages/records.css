@@ -266,6 +266,8 @@
   background: var(--card-bg);
   outline: none;
   box-sizing: border-box;
+  resize: none;
+  line-height: 1.5;
 }
 .voice-audio-meta {
   color: var(--text-secondary);

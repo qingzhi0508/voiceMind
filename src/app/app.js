@@ -67,6 +67,8 @@ const btnCheckUpdate = document.getElementById("btn-check-update");
 const btnOpenReleases = document.getElementById("btn-open-releases");
 const btnUserGuide = document.getElementById("btn-user-guide");
 const RELEASES_URL = "https://github.com/qingzhi0508/VoiceMind/releases";
+const VB_CABLE_OFFICIAL_URL = "https://vb-audio.com/Cable/";
+const IS_PREVIEW_MAC = navigator.userAgent.includes("Mac");
 
 const historyAudioCache = new Map();
 const historyAudioElements = new Map();
@@ -136,12 +138,20 @@ async function playHistoryAudio(record) {
 }
   async function triggerThirdPartyRecognition(record, container) {
     try {
-      await invoke("recognize_history_third_party", { id: record.id });
+      const result = await invoke("recognize_history_third_party", { id: record.id });
+      // Backend may return recognized text from clipboard
+      if (result) {
+        state.history = state.history.map(item =>
+          item.id === record.id ? { ...item, text: result } : item
+        );
+        renderHistory();
+        toast("识别完成");
+        return;
+      }
     } catch (e) {
       toast(`${t("records.recognizeFailed")}${e}`);
       return;
     }
-    // After audio playback + shortcut trigger, show input box for user to confirm result
     showManualRecognitionInput(record, container);
   }
 
@@ -153,10 +163,10 @@ async function playHistoryAudio(record) {
     const wrapper = document.createElement("div");
     wrapper.className = "voice-manual-input";
 
-    const input = document.createElement("input");
-    input.type = "text";
+    const input = document.createElement("textarea");
     input.placeholder = t("records.manualInputPlaceholder");
     input.className = "voice-manual-input-field";
+    input.rows = 1;
 
     let saveTimer = null;
     let saved = false;
@@ -187,9 +197,10 @@ async function playHistoryAudio(record) {
       }
     });
 
-    // Manual save on Enter
+    // Manual save on Enter (Shift+Enter for newline in textarea)
     input.addEventListener("keydown", async (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
         if (saveTimer) clearTimeout(saveTimer);
         doSave();
       } else if (e.key === "Escape") {
@@ -353,6 +364,129 @@ function setThirdPartyConfigExpanded(expanded) {
   if (expanded) openEngineConfig("third_party"); else closeEngineConfig();
 }
 
+function isThirdPartyVirtualMicReady(status = state.thirdPartyDriverStatus) {
+  if (!status) return false;
+  return Boolean(status.supported && status.installed);
+}
+
+function isThirdPartyDriverMac(status = state.thirdPartyDriverStatus) {
+  return status ? status.platform === "macos" : IS_PREVIEW_MAC;
+}
+
+function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
+  const card = document.getElementById("tp-driver-status");
+  const icon = document.getElementById("tp-driver-icon");
+  const title = document.getElementById("tp-driver-title");
+  const desc = document.getElementById("tp-driver-desc");
+  const officialBtn = document.getElementById("tp-driver-open-official");
+  const recheckBtn = document.getElementById("tp-driver-recheck");
+  const vmicEl = document.getElementById("tp-use-virtual-mic");
+  if (!card || !icon || !title || !desc) return;
+
+  const driverName = (status && status.required_driver) || "虚拟音频驱动";
+  const isMac = isThirdPartyDriverMac(status);
+
+  card.classList.remove("checking", "installed", "missing", "unsupported");
+
+  if (state.thirdPartyDriverChecking || !status) {
+    card.classList.add("checking");
+    icon.textContent = "...";
+    title.textContent = "正在检查虚拟音频驱动";
+    desc.textContent = isMac
+      ? "macOS 需要安装 VoiceMind Mic 驱动后，第三方识别软件才能接收 VoiceMind 音频。"
+      : "Windows 需要安装 VB-Audio Virtual Cable 后，第三方识别软件才能接收 VoiceMind 音频。";
+    if (officialBtn) officialBtn.hidden = isMac;
+    if (recheckBtn) recheckBtn.disabled = state.thirdPartyDriverChecking;
+    if (vmicEl) vmicEl.disabled = false;
+    return;
+  }
+
+  const hasOfficialUrl = status.official_url && status.official_url.length > 0;
+  const officialUrl = hasOfficialUrl ? status.official_url : "";
+  if (officialBtn) {
+    officialBtn.hidden = !hasOfficialUrl;
+    officialBtn.dataset.url = officialUrl;
+  }
+  if (recheckBtn) recheckBtn.disabled = false;
+
+  if (!status.supported) {
+    card.classList.add("unsupported");
+    icon.textContent = "!";
+    title.textContent = `当前系统暂不支持 ${driverName}`;
+    desc.textContent = status.message || "请确认系统版本和 CPU 架构是否受支持。";
+    if (vmicEl) {
+      vmicEl.checked = false;
+      vmicEl.disabled = true;
+      updateThirdPartyToggle(false);
+    }
+    return;
+  }
+
+  if (status.installed) {
+    card.classList.add("installed");
+    icon.textContent = "✓";
+    title.textContent = `已检测到 ${driverName}`;
+    desc.textContent = status.message || "第三方识别软件可以选择对应的虚拟麦克风作为输入。";
+    if (vmicEl) vmicEl.disabled = false;
+    return;
+  }
+
+  card.classList.add("missing");
+  icon.textContent = "!";
+  title.textContent = `未检测到 ${driverName}`;
+  if (isMac) {
+    desc.textContent = "请在「关于」页面安装 VoiceMind Mic 驱动，安装完成后回到这里重新检测。";
+  } else {
+    desc.textContent = "VoiceMind 不会静默安装第三方驱动。请打开官方页面下载原始安装包，解压后以管理员身份运行官方安装程序，按提示重启，再回到这里重新检测。";
+  }
+  if (vmicEl) vmicEl.disabled = false;
+}
+
+async function checkThirdPartyDriverStatus({ showToast = false } = {}) {
+  if (!state.isTauri) {
+    const isMac = IS_PREVIEW_MAC;
+    state.thirdPartyDriverStatus = {
+      platform: isMac ? "macos" : "windows",
+      status: "missing",
+      supported: true,
+      installed: false,
+      official_url: isMac ? "" : VB_CABLE_OFFICIAL_URL,
+      required_driver: isMac ? "VoiceMind Mic" : "VB-Audio Virtual Cable",
+      message: "预览模式无法检测本机驱动状态。",
+    };
+    renderThirdPartyDriverStatus();
+    return state.thirdPartyDriverStatus;
+  }
+
+  state.thirdPartyDriverChecking = true;
+  renderThirdPartyDriverStatus();
+  try {
+    const status = await invoke("check_third_party_virtual_audio_driver");
+    state.thirdPartyDriverStatus = status;
+    if (showToast) {
+      if (isThirdPartyVirtualMicReady(status)) toast("虚拟音频驱动已就绪");
+      else toast("未检测到可用的虚拟音频驱动");
+    }
+    return status;
+  } catch (e) {
+    const isMac = IS_PREVIEW_MAC;
+    state.thirdPartyDriverStatus = {
+      platform: isMac ? "macos" : "windows",
+      status: "unsupported",
+      supported: false,
+      installed: false,
+      official_url: isMac ? "" : VB_CABLE_OFFICIAL_URL,
+      required_driver: isMac ? "VoiceMind Mic" : "VB-Audio Virtual Cable",
+      message: `驱动状态检测失败: ${e}`,
+    };
+    if (showToast) toast(`驱动状态检测失败: ${e}`);
+    return state.thirdPartyDriverStatus;
+  } finally {
+    state.thirdPartyDriverChecking = false;
+    renderThirdPartyDriverStatus();
+  }
+}
+
 function openEngineConfig(engine) {
   const speechSection = document.getElementById("speech");
   if (!speechSection) return;
@@ -402,6 +536,7 @@ function openEngineConfig(engine) {
   // Check accessibility permission for macOS when opening third-party config
   if (engine === "third_party") {
     checkAccessibilityPermission();
+    checkThirdPartyDriverStatus();
   }
 }
 
@@ -1113,6 +1248,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         if (modeEl) modeEl.value = tp.shortcut_mode || "hold";
         if (vmicEl) vmicEl.checked = tp.use_virtual_mic !== false;
         updateThirdPartyToggle(tp.use_virtual_mic !== false);
+        await checkThirdPartyDriverStatus();
         state.thirdPartyConfigured = Boolean(tp.shortcut && tp.shortcut.length > 0);
         renderEngineSelection();
       } catch (e) {
@@ -1587,6 +1723,16 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         return;
       }
       try {
+        if (useVirtualMic) {
+          const driverStatus = await checkThirdPartyDriverStatus();
+          if (!isThirdPartyVirtualMicReady(driverStatus)) {
+            const isMac = isThirdPartyDriverMac(driverStatus);
+            toast(isMac
+              ? "请先安装 VoiceMind Mic 驱动，安装完成后重新检测"
+              : "请先从 VB-Audio 官方页面手动安装虚拟音频驱动，安装并重启后再重新检测");
+            return;
+          }
+        }
         await invoke("save_third_party_settings", {
           config: { enabled: true, app_name: appName, shortcut, shortcut_mode: shortcutMode, pre_delay_ms: preDelay, use_virtual_mic: useVirtualMic }
         });
@@ -1662,6 +1808,14 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     // Third-party virtual mic toggle
     document.getElementById("tp-use-virtual-mic")?.addEventListener("change", e => {
       updateThirdPartyToggle(e.target.checked);
+    });
+    document.getElementById("tp-driver-open-official")?.addEventListener("click", () => {
+      const url = document.getElementById("tp-driver-open-official")?.dataset.url || "";
+      if (!url) return;
+      shellOpen(url);
+    });
+    document.getElementById("tp-driver-recheck")?.addEventListener("click", () => {
+      checkThirdPartyDriverStatus({ showToast: true });
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && (state.asrConfigExpanded || state.qwen3ConfigExpanded || state.thirdPartyConfigExpanded)) {

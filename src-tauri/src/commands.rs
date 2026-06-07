@@ -769,7 +769,11 @@ pub async fn delete_history_item(state: State<'_, AppState>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub async fn recognize_history_third_party(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn recognize_history_third_party(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
     // 1. Read audio from history
     let audio_path = {
         let store = state.history_store.lock().await;
@@ -818,6 +822,69 @@ pub async fn recognize_history_third_party(state: State<'_, AppState>, id: Strin
     // 6. Parse shortcut and press key down
     let keys = crate::injection::parse_shortcut(&tp_settings.shortcut)
         .map_err(|e| format!("Failed to parse shortcut: {}", e))?;
+    let saved_clipboard = crate::platform::get_clipboard_text().unwrap_or_default();
+
+    // 7. Prepare a native text sink so third-party input methods (Doubao, etc.)
+    //    can inject recognized text through the macOS responder chain. This is
+    //    created only after preflight work succeeds so error paths do not leave
+    //    hidden focus targets or keyboard captures behind.
+    let native_text_sink_ptr: Option<usize> = {
+        #[cfg(target_os = "macos")]
+        {
+            let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
+            let app_handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                use tauri::Manager;
+                let result = if let Some(window) = app_handle.get_webview_window("main") {
+                    if let Ok(ns_view) = window.ns_view() {
+                        unsafe {
+                            let sink = crate::platform::create_native_text_sink(ns_view as cocoa::base::id);
+                            if sink == cocoa::base::nil {
+                                None
+                            } else {
+                                Some(sink as usize)
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let _ = tx.send(result);
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                Ok(ptr) => {
+                    if ptr.is_some() {
+                        info!("Native text sink created on main thread");
+                    } else {
+                        info!("Native text sink creation returned nil, will use clipboard fallback");
+                    }
+                    ptr
+                }
+                Err(e) => {
+                    info!("Native text sink creation timed out or failed: {}", e);
+                    None
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        { None }
+    };
+
+    // 7b. Capture text typed by input methods that simulate keyboard input
+    //     instead of inserting through the native responder chain.
+    #[cfg(target_os = "macos")]
+    let has_keyboard_capture: bool = {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let _ = app.run_on_main_thread(move || {
+            let result = crate::platform::start_keyboard_capture();
+            let _ = tx.send(result);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let has_keyboard_capture: bool = false;
 
     let delay = tp_settings.pre_delay_ms;
     if delay > 0 {
@@ -833,17 +900,17 @@ pub async fn recognize_history_third_party(state: State<'_, AppState>, id: Strin
         info!("Third-party re-recognition: toggle tap released");
     }
 
-    // 7. Feed audio to virtual mic in chunks
+    // 8. Feed audio to virtual mic in chunks
     let chunk_size = 4800; // ~50ms of 48kHz 16-bit mono
     for chunk in converted.chunks(chunk_size) {
         crate::network::push_to_virtual_mic(chunk);
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     }
 
-    // 8. Wait a bit for the last audio to be consumed
+    // 9. Wait a bit for the last audio to be consumed
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    // 9. Release shortcut (hold mode)
+    // 10. Release shortcut (hold mode)
     if mode != "toggle" {
         crate::injection::shortcut_key_up(&keys);
         info!("Third-party re-recognition: shortcut key_up");
@@ -855,7 +922,107 @@ pub async fn recognize_history_third_party(state: State<'_, AppState>, id: Strin
     }
 
     info!("Third-party re-recognition: audio playback complete for {}", id);
-    Ok(())
+
+    // Wait for the third-party input method to finish recognition.
+    // 豆包 does streaming recognition + final optimization, which can take
+    // several seconds after audio ends. We poll the native text sink
+    // multiple times to capture text whenever it appears.
+    let mut captured_text: Option<String> = None;
+
+    // Poll native NSTextView for committed input method text.
+    // Total poll window: ~10 seconds (5 attempts × 2s interval)
+    if let Some(ptr) = native_text_sink_ptr {
+        for attempt in 0..5 {
+            // Initial 3s wait, then 2s between polls
+            let wait_ms = if attempt == 0 { 3000 } else { 2000 };
+            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+
+            let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+            let _ = app.run_on_main_thread(move || {
+                let result = unsafe {
+                    crate::platform::poll_native_text_sink(ptr as cocoa::base::id)
+                };
+                let _ = tx.send(result);
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+                Ok(Some(text)) => {
+                    info!("Third-party re-recognition: captured text on attempt {} ({} chars)", attempt + 1, text.len());
+                    captured_text = Some(text);
+                    break;
+                }
+                Ok(None) => {
+                    info!("Third-party re-recognition: text sink still empty on attempt {}", attempt + 1);
+                }
+                Err(_) => {
+                    info!("Third-party re-recognition: text sink poll timed out on attempt {}", attempt + 1);
+                    break;
+                }
+            }
+        }
+
+        // Clean up: remove the text field from the view hierarchy
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let _ = app.run_on_main_thread(move || {
+            unsafe {
+                crate::platform::remove_native_text_sink(ptr as cocoa::base::id);
+            }
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+    }
+
+    // Always stop CGEvent keyboard capture, even when NSTextView already caught
+    // the result. Leaving the tap alive can steal later recognition attempts.
+    let keyboard_capture_text = if has_keyboard_capture {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let _ = app.run_on_main_thread(move || {
+            let text = crate::platform::stop_keyboard_capture_text();
+            let _ = tx.send(text);
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(text) => text,
+            Err(_) => String::new(),
+        }
+    } else {
+        String::new()
+    };
+
+    // Fallback 1: use CGEvent keyboard text if the native text sink stayed empty.
+    if captured_text.is_none() && !keyboard_capture_text.is_empty() {
+        info!(
+            "Third-party re-recognition: CGEvent keyboard capture got {} chars",
+            keyboard_capture_text.len()
+        );
+        captured_text = Some(keyboard_capture_text);
+    }
+
+    // Fallback 2: check clipboard for changes
+    if captured_text.is_none() {
+        for i in 0..4 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if let Some(current) = crate::platform::get_clipboard_text() {
+                if !current.trim().is_empty() && current != saved_clipboard {
+                    info!("Third-party re-recognition: detected clipboard text on check {} ({} chars)", i + 1, current.len());
+                    captured_text = Some(current);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Diagnostic summary: log which mechanism (if any) captured text
+    info!(
+        "Third-party re-recognition: result = {} (sources checked: NSTextView, CGEvent tap, clipboard)",
+        if captured_text.is_some() { format!("captured {} chars", captured_text.as_ref().unwrap().len()) } else { "NONE".to_string() }
+    );
+
+    if let Some(text) = captured_text {
+        let mut store = state.history_store.lock().await;
+        store.update_text(&id, text.clone());
+        Ok(Some(text))
+    } else {
+        Ok(None)
+    }
 }
 
 #[tauri::command]
@@ -1825,6 +1992,158 @@ pub async fn get_qwen3_onnx_status(
 pub struct VirtualMicStatus {
     pub active: bool,
     pub device: String,
+}
+
+#[cfg(windows)]
+const VB_CABLE_OFFICIAL_URL: &str = "https://vb-audio.com/Cable/";
+#[cfg(windows)]
+const VB_CABLE_REQUIRED_DRIVER: &str = "VB-Audio Virtual Cable";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThirdPartyVirtualAudioDriverStatus {
+    pub platform: String,
+    pub arch: String,
+    pub supported: bool,
+    pub installed: bool,
+    pub status: String,
+    pub required_driver: String,
+    pub official_url: String,
+    pub install_integration_allowed: bool,
+    pub device_names: Vec<String>,
+    pub message: String,
+}
+
+#[cfg(windows)]
+fn is_supported_third_party_driver_arch(arch: &str) -> bool {
+    matches!(arch, "x86_64" | "aarch64")
+}
+
+#[cfg(windows)]
+fn is_vb_cable_device_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("vb-audio")
+        || lower.contains("vb cable")
+        || lower.contains("vbcable")
+        || lower.contains("cable input")
+        || lower.contains("cable output")
+}
+
+#[cfg(windows)]
+fn has_vb_cable_device(names: &[String]) -> bool {
+    names.iter().any(|name| is_vb_cable_device_name(name))
+}
+
+#[cfg(windows)]
+fn collect_windows_audio_device_names() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+
+    if let Ok(devices) = host.output_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+
+    if let Ok(devices) = host.input_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+
+    names
+}
+
+#[tauri::command]
+pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtualAudioDriverStatus, String> {
+    let arch = std::env::consts::ARCH.to_string();
+
+    #[cfg(windows)]
+    {
+        let supported = is_supported_third_party_driver_arch(&arch);
+        let device_names = collect_windows_audio_device_names();
+        let installed = supported && has_vb_cable_device(&device_names);
+        let status = if !supported {
+            "unsupported"
+        } else if installed {
+            "installed"
+        } else {
+            "missing"
+        };
+        let message = if !supported {
+            format!(
+                "Windows {} is not supported by the bundled third-party virtual audio workflow.",
+                arch
+            )
+        } else if installed {
+            "VB-Audio Virtual Cable was detected. External speech recognition can receive VoiceMind audio through the virtual cable.".to_string()
+        } else {
+            "VB-Audio Virtual Cable was not detected. VoiceMind does not silently install third-party drivers; download it from the official VB-Audio page and install it manually as administrator.".to_string()
+        };
+
+        return Ok(ThirdPartyVirtualAudioDriverStatus {
+            platform: "windows".to_string(),
+            arch,
+            supported,
+            installed,
+            status: status.to_string(),
+            required_driver: VB_CABLE_REQUIRED_DRIVER.to_string(),
+            official_url: VB_CABLE_OFFICIAL_URL.to_string(),
+            install_integration_allowed: false,
+            device_names,
+            message,
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let driver_path = std::path::Path::new("/Library/Audio/Plug-Ins/HAL/VoiceMindMic.driver");
+        let installed = driver_path.exists();
+        let status = if installed { "installed" } else { "missing" };
+        let message = if installed {
+            "VoiceMind Mic 驱动已安装。第三方识别软件可以选择「VoiceMind Mic」作为麦克风输入。".to_string()
+        } else {
+            "未检测到 VoiceMind Mic 驱动。请在「关于」页面安装驱动后重试。".to_string()
+        };
+
+        Ok(ThirdPartyVirtualAudioDriverStatus {
+            platform: "macos".to_string(),
+            arch,
+            supported: true,
+            installed,
+            status: status.to_string(),
+            required_driver: "VoiceMind Mic".to_string(),
+            official_url: String::new(),
+            install_integration_allowed: false,
+            device_names: crate::virtual_mic::list_devices().unwrap_or_default(),
+            message,
+        })
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(ThirdPartyVirtualAudioDriverStatus {
+            platform: std::env::consts::OS.to_string(),
+            arch,
+            supported: false,
+            installed: false,
+            status: "unsupported".to_string(),
+            required_driver: String::new(),
+            official_url: String::new(),
+            install_integration_allowed: false,
+            device_names: Vec::new(),
+            message: "External virtual audio driver detection is not available on this platform.".to_string(),
+        })
+    }
 }
 
 #[tauri::command]

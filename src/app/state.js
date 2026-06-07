@@ -36,4 +36,6 @@ export const state = {
   updateBannerDismissed: false,
   thirdPartyConfigured: false,
   thirdPartyConfigExpanded: false,
+  thirdPartyDriverStatus: null,
+  thirdPartyDriverChecking: false,
 };

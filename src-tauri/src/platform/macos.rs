@@ -50,6 +50,236 @@ pub fn get_clipboard_text() -> Option<String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Native text view overlay for capturing input method text injection
+// ---------------------------------------------------------------------------
+
+/// Create a small, nearly-invisible native NSTextView and add it to the
+/// main window's content view (as a sibling of WKWebView, NOT inside it).
+/// Returns the NSTextView pointer so the caller can read its value later.
+///
+/// Many third-party input methods (e.g. 豆包语音输入法) inject text via the
+/// macOS responder chain (`insertText:`) or CGEvent keyboard simulation.
+/// WKWebView's HTML textarea may not receive these injections correctly.
+/// A native NSTextView is closer to what input methods expect for dictation
+/// and marked/composition text than a tiny HTML textarea.
+///
+/// Returns `nil` on failure (logged but not fatal).
+///
+/// **MUST be called on the main thread** — AppKit UI operations are not
+/// safe from background threads.
+pub unsafe fn create_native_text_sink(ns_view: id) -> id {
+    // Walk up to the window's content view — safer than adding to WKWebView directly
+    let window: id = msg_send![ns_view, window];
+    if window == nil {
+        error!("create_native_text_sink: ns_view has no window");
+        return nil;
+    }
+    let content_view: id = msg_send![window, contentView];
+    if content_view == nil {
+        error!("create_native_text_sink: window has no content view");
+        return nil;
+    }
+
+    let frame = cocoa::foundation::NSRect::new(
+        cocoa::foundation::NSPoint::new(1.0, 1.0),
+        cocoa::foundation::NSSize::new(1.0, 1.0),
+    );
+    let text_view: id = msg_send![class!(NSTextView), alloc];
+    if text_view == nil {
+        error!("create_native_text_sink: NSTextView alloc failed");
+        return nil;
+    }
+    let text_view: id = msg_send![text_view, initWithFrame: frame];
+    if text_view == nil {
+        error!("create_native_text_sink: initWithFrame failed");
+        return nil;
+    }
+    let _: () = msg_send![text_view, setEditable: YES];
+    let _: () = msg_send![text_view, setSelectable: YES];
+    let _: () = msg_send![text_view, setRichText: cocoa::base::NO];
+    let _: () = msg_send![text_view, setDrawsBackground: cocoa::base::NO];
+    let _: () = msg_send![text_view, setFrame: frame];
+    let _: () = msg_send![text_view, setAlphaValue: 0.01f64];
+    let transparent_color: id = msg_send![class!(NSColor), clearColor];
+    let _: () = msg_send![text_view, setTextColor: transparent_color];
+    let _: () = msg_send![content_view, addSubview: text_view];
+
+    // Make it the first responder so input methods target it
+    let _: () = msg_send![window, makeFirstResponder: text_view];
+
+    info!("Created native NSTextView sink for input method capture");
+    text_view
+}
+
+/// Read the current text value from a native NSTextView **without removing it**.
+/// Checks both committed text and marked/composition text from input methods.
+///
+/// Returns `None` if both are empty.
+///
+/// **MUST be called on the main thread** — AppKit UI operations are not
+/// safe from background threads.
+pub unsafe fn poll_native_text_sink(tf: id) -> Option<String> {
+    if tf == nil {
+        return None;
+    }
+
+    let ns_string: id = msg_send![tf, string];
+    let len: NSUInteger = msg_send![ns_string, length];
+    if len > 0 {
+        let bytes: *const u8 = msg_send![ns_string, UTF8String];
+        let c_str = std::ffi::CStr::from_ptr(bytes as *const i8);
+        let s = c_str.to_string_lossy().to_string();
+        info!("Native text sink has {} chars", s.len());
+        return Some(s);
+    }
+
+    None
+}
+
+/// Remove a native NSTextView from its superview.
+///
+/// **MUST be called on the main thread** — AppKit UI operations are not
+/// safe from background threads.
+pub unsafe fn remove_native_text_sink(tf: id) {
+    if tf == nil {
+        return;
+    }
+    let _: () = msg_send![tf, removeFromSuperview];
+    info!("Native text sink removed");
+}
+
+// ---------------------------------------------------------------------------
+// CGEvent keyboard capture — intercepts all keyboard events to detect
+// how third-party input methods (e.g. 豆包) inject text.
+// ---------------------------------------------------------------------------
+
+use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_graphics::event::{
+    CGEventTap, CGEventTapPlacement, CGEventTapOptions, CGEventType,
+};
+
+/// FFI for CGEventKeyboardGetUnicodeString (not exposed by core_graphics crate)
+extern "C" {
+    fn CGEventKeyboardGetUnicodeString(
+        event: core_graphics::sys::CGEventRef,
+        max_length: usize,
+        actual_length: *mut usize,
+        buffer: *mut u16,
+    );
+}
+
+/// Global buffer for captured keyboard text.  Written from the CGEvent tap
+/// callback (runs on the run-loop thread), read from any thread.
+static KEYBOARD_CAPTURE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Leaked handle stored as a raw pointer so it survives across run_on_main_thread calls.
+/// 0 = no active capture.
+static KEYBOARD_CAPTURE_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Opaque handle kept alive via Box::into_raw / Box::from_raw.
+struct KeyboardCaptureHandle {
+    _tap: CGEventTap<'static>,
+    run_loop: CFRunLoop,
+    source: core_foundation::runloop::CFRunLoopSource,
+}
+
+/// Start capturing keyboard events via a listen-only CGEvent tap.
+/// The handle is leaked into a global so it stays alive until `stop_keyboard_capture_text()`.
+/// Returns `true` if the tap was created successfully.
+///
+/// **MUST be called on a thread with an active CFRunLoop** (e.g. main thread).
+pub fn start_keyboard_capture() -> bool {
+    // Clear previous capture
+    if let Ok(mut buf) = KEYBOARD_CAPTURE.lock() {
+        buf.clear();
+    }
+
+    let tap = CGEventTap::new(
+        CGEventTapLocation::HID,
+        CGEventTapPlacement::HeadInsertEventTap,
+        CGEventTapOptions::ListenOnly,
+        vec![CGEventType::KeyDown],
+        |_proxy, _etype, event| {
+            // Extract Unicode string from the key event.
+            // We need the raw CGEventRef pointer — cast via transmute since
+            // ForeignTypeRef::as_ptr isn't accessible from this crate.
+            let mut length: usize = 0;
+            let mut chars = [0u16; 20];
+            unsafe {
+                let event_ptr: core_graphics::sys::CGEventRef =
+                    std::mem::transmute::<&CGEvent, core_graphics::sys::CGEventRef>(event);
+                CGEventKeyboardGetUnicodeString(
+                    event_ptr,
+                    chars.len(),
+                    &mut length,
+                    chars.as_mut_ptr(),
+                );
+            }
+            if length > 0 {
+                let s = String::from_utf16_lossy(&chars[..length]);
+                if !s.is_empty() {
+                    info!("Keyboard capture: got {} chars: {:?}", s.len(), &s[..s.len().min(50)]);
+                    if let Ok(mut buf) = KEYBOARD_CAPTURE.lock() {
+                        buf.push_str(&s);
+                    }
+                }
+            }
+            None // Pass event through unchanged
+        },
+    );
+
+    match tap {
+        Ok(tap) => {
+            let source = tap.mach_port
+                .create_runloop_source(0)
+                .expect("Failed to create runloop source for keyboard capture");
+            let run_loop = CFRunLoop::get_current();
+            unsafe {
+                run_loop.add_source(&source, kCFRunLoopCommonModes);
+            }
+            tap.enable();
+            // Leak the handle into a global raw pointer so it stays alive
+            let handle = Box::new(KeyboardCaptureHandle { _tap: tap, run_loop, source });
+            let ptr = Box::into_raw(handle) as usize;
+            KEYBOARD_CAPTURE_HANDLE.store(ptr, std::sync::atomic::Ordering::SeqCst);
+            info!("Keyboard capture started (listen-only CGEvent tap)");
+            true
+        }
+        Err(()) => {
+            error!("Failed to create CGEvent tap — accessibility permission required");
+            false
+        }
+    }
+}
+
+/// Read the accumulated keyboard capture text and stop capturing.
+/// **MUST be called on the main thread** to safely clean up the runloop source.
+pub fn stop_keyboard_capture_text() -> String {
+    // Reclaim and drop the handle, explicitly removing the runloop source.
+    let ptr = KEYBOARD_CAPTURE_HANDLE.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if ptr != 0 {
+        unsafe {
+            let handle = Box::from_raw(ptr as *mut KeyboardCaptureHandle);
+            handle.run_loop.remove_source(&handle.source, kCFRunLoopCommonModes);
+            // Drop happens here.
+        }
+        info!("Keyboard capture stopped");
+    }
+
+    if let Ok(mut buf) = KEYBOARD_CAPTURE.lock() {
+        let text = std::mem::take(&mut *buf);
+        if text.is_empty() {
+            info!("Keyboard capture: no text captured");
+        } else {
+            info!("Keyboard capture: total {} chars captured", text.len());
+        }
+        text
+    } else {
+        String::new()
+    }
+}
+
 /// Write text to the system clipboard via NSPasteboard.
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     unsafe {

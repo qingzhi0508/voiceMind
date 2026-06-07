@@ -138,6 +138,63 @@
   margin-top: 2px;
 }
 
+/* Third-party virtual audio driver status */
+.driver-status-card {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  margin: 14px 0 var(--space-lg);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.driver-status-card.installed {
+  border-color: rgba(76, 149, 108, 0.45);
+  background: rgba(76, 149, 108, 0.08);
+}
+.driver-status-card.missing,
+.driver-status-card.checking {
+  border-color: rgba(194, 125, 41, 0.35);
+  background: rgba(194, 125, 41, 0.08);
+}
+.driver-status-card.unsupported {
+  border-color: rgba(214, 87, 69, 0.38);
+  background: rgba(214, 87, 69, 0.08);
+}
+.driver-status-main {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: flex-start;
+}
+.driver-status-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.driver-status-title {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 650;
+}
+.driver-status-desc {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.driver-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Range control */
 .config-range-control {
   display: flex;

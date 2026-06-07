@@ -1,0 +1,77 @@
+import fs from "node:fs";
+
+const files = {
+  index: fs.readFileSync("src/index.html", "utf8"),
+  app: fs.readFileSync("src/app/app.js", "utf8"),
+  commands: fs.readFileSync("src-tauri/src/commands.rs", "utf8"),
+  macosPlatform: fs.readFileSync("src-tauri/src/platform/macos.rs", "utf8"),
+  main: fs.readFileSync("src-tauri/src/main.rs", "utf8"),
+  nsis: fs.readFileSync("src-tauri/nsis/installer.nsh", "utf8"),
+  tauriConfig: fs.readFileSync("src-tauri/tauri.conf.json", "utf8"),
+};
+
+const forbiddenInstallPatterns = [
+  /VBCABLE_Setup(?:_x64)?\.exe/i,
+  /pnputil\s+\/add-driver/i,
+  /Start-Process[^"\n']*VBCABLE/i,
+  /Exec(?:Wait|Shell)?[^"\n']*VBCABLE/i,
+];
+
+const checks = [
+  {
+    name: "third-party config exposes driver status and compliant external actions",
+    pass: files.index.includes('id="tp-driver-status"')
+      && files.index.includes('id="tp-driver-open-official"')
+      && files.index.includes('id="tp-driver-recheck"')
+      && files.index.includes("正在检查虚拟音频驱动状态"),
+  },
+  {
+    name: "third-party history re-recognition keeps native text capture focused",
+    pass: !files.app.includes("const inputTimer = setTimeout")
+      && files.macosPlatform.includes("NSTextView")
+      && !files.macosPlatform.includes("setHidden: YES")
+      && files.commands.includes("let saved_clipboard = crate::platform::get_clipboard_text().unwrap_or_default();")
+      && files.commands.includes("stop_keyboard_capture_text")
+      && !files.commands.includes("if captured_text.is_none() && has_keyboard_capture"),
+  },
+  {
+    name: "Doubao/native input capture uses visible transparent NSTextView and always cleans up keyboard capture",
+    pass: files.macosPlatform.includes("setAlphaValue")
+      && files.macosPlatform.includes("setFrame:")
+      && files.commands.includes("let keyboard_capture_text = if has_keyboard_capture")
+      && files.commands.includes("sources checked: NSTextView, CGEvent tap, clipboard"),
+  },
+  {
+    name: "frontend checks platform-specific virtual audio driver status before saving third-party settings",
+    pass: files.app.includes("check_third_party_virtual_audio_driver")
+      && files.app.includes("renderThirdPartyDriverStatus")
+      && files.app.includes("VB_CABLE_OFFICIAL_URL")
+      && files.app.includes("VoiceMind Mic")
+      && !files.app.includes("当前平台不需要 VB-Audio"),
+  },
+  {
+    name: "backend exposes detection command but no third-party driver installer command",
+    pass: files.commands.includes("pub async fn check_third_party_virtual_audio_driver")
+      && files.main.includes("commands::check_third_party_virtual_audio_driver")
+      && files.commands.includes('required_driver: "VoiceMind Mic".to_string()')
+      && !files.commands.includes('status: "not_required"')
+      && !/install_(?:third_party|vb|virtual).*driver/i.test(files.commands)
+      && !/commands::install_(?:third_party|vb|virtual).*driver/i.test(files.main),
+  },
+  {
+    name: "installer and app config do not silently integrate VB-CABLE setup",
+    pass: !forbiddenInstallPatterns.some(pattern => pattern.test(files.nsis))
+      && !forbiddenInstallPatterns.some(pattern => pattern.test(files.tauriConfig))
+      && !files.tauriConfig.includes("vendor/vbcable")
+      && !files.tauriConfig.includes("VBCABLE_Driver_Pack"),
+  },
+];
+
+const failed = checks.filter(check => !check.pass);
+if (failed.length > 0) {
+  console.error("Third-party driver UI checks failed:");
+  for (const check of failed) console.error(`- ${check.name}`);
+  process.exit(1);
+}
+
+console.log("Third-party driver UI checks passed.");

@@ -487,6 +487,7 @@ fn main() {
             commands::get_virtual_mic_status,
             commands::list_audio_devices,
             commands::get_third_party_settings,
+            commands::check_third_party_virtual_audio_driver,
             commands::save_third_party_settings,
             #[cfg(windows)]
             shortcut_recorder::start_shortcut_recording,
