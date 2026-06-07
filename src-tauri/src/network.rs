@@ -41,12 +41,14 @@ pub fn clear_global_virtual_mic() {
 pub const VIRTUAL_MIC_SAMPLE_RATE: u32 = 48_000;
 
 /// Push PCM16 audio data to the virtual mic if active.
-pub fn push_to_virtual_mic(pcm: &[u8]) {
+/// Returns the number of bytes accepted by the virtual mic queue.
+pub fn push_to_virtual_mic(pcm: &[u8]) -> usize {
     if let Ok(guard) = VIRTUAL_MIC.read() {
         if let Some(ref queue) = *guard {
-            queue.push(pcm);
+            return queue.push(pcm);
         }
     }
+    0
 }
 
 pub fn convert_pcm16_to_virtual_mic_format(pcm: &[u8], sample_rate: u32, channels: u32) -> Vec<u8> {

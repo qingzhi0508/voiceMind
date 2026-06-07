@@ -35,9 +35,9 @@ impl PcmQueue {
         }
     }
 
-    pub fn push(&self, pcm: &[u8]) {
+    pub fn push(&self, pcm: &[u8]) -> usize {
         if !self.running.load(Ordering::SeqCst) {
-            return;
+            return 0;
         }
         if let Ok(mut q) = self.data.lock() {
             q.extend_from_slice(pcm);
@@ -46,6 +46,9 @@ impl PcmQueue {
                 let excess = q.len() - max_bytes;
                 q.drain(..excess);
             }
+            pcm.len()
+        } else {
+            0
         }
     }
 

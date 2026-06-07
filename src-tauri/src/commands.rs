@@ -768,6 +768,143 @@ pub async fn delete_history_item(state: State<'_, AppState>, id: String) -> Resu
     Ok(())
 }
 
+fn ensure_history_virtual_mic_ready() -> Result<String, String> {
+    let (active, device) = crate::network::get_virtual_mic_info();
+    if active {
+        info!(
+            "Third-party re-recognition: virtual mic ready, device={}",
+            device
+        );
+        return Ok(device);
+    }
+
+    let queue = crate::virtual_mic::VirtualMicHandle::start("CABLE")
+        .map_err(|e| format!("Failed to start virtual mic: {}", e))?;
+    crate::network::set_global_virtual_mic(queue);
+
+    let (active, device) = crate::network::get_virtual_mic_info();
+    if !active {
+        return Err("Failed to start virtual mic: queue is not running".to_string());
+    }
+
+    info!(
+        "Third-party re-recognition: virtual mic ready, device={}",
+        device
+    );
+    Ok(device)
+}
+
+#[cfg(target_os = "macos")]
+fn create_history_native_text_sink(app: &tauri::AppHandle) -> Option<usize> {
+    let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let result = if let Some(window) = app_handle.get_webview_window("main") {
+            if let Ok(ns_view) = window.ns_view() {
+                unsafe {
+                    let sink = crate::platform::create_native_text_sink(ns_view as cocoa::base::id);
+                    if sink == cocoa::base::nil {
+                        None
+                    } else {
+                        Some(sink as usize)
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = tx.send(result);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(ptr) => {
+            if ptr.is_some() {
+                info!("Native text sink created on main thread");
+            } else {
+                info!("Native text sink creation returned nil, will use clipboard fallback");
+            }
+            ptr
+        }
+        Err(e) => {
+            info!("Native text sink creation timed out or failed: {}", e);
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn create_history_native_text_sink(_app: &tauri::AppHandle) -> Option<usize> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn poll_history_native_text_sink(app: &tauri::AppHandle, ptr: usize) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    let _ = app.run_on_main_thread(move || {
+        let result = unsafe { crate::platform::poll_native_text_sink(ptr as cocoa::base::id) };
+        let _ = tx.send(result);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        Ok(text) => text,
+        Err(_) => {
+            info!("Third-party re-recognition: text sink poll timed out");
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn poll_history_native_text_sink(_app: &tauri::AppHandle, _ptr: usize) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn remove_history_native_text_sink(app: &tauri::AppHandle, ptr: usize) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let _ = app.run_on_main_thread(move || {
+        unsafe {
+            crate::platform::remove_native_text_sink(ptr as cocoa::base::id);
+        }
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn remove_history_native_text_sink(_app: &tauri::AppHandle, _ptr: usize) {}
+
+#[cfg(target_os = "macos")]
+fn start_history_keyboard_capture(app: &tauri::AppHandle) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let _ = app.run_on_main_thread(move || {
+        let result = crate::platform::start_keyboard_capture();
+        let _ = tx.send(result);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_history_keyboard_capture(_app: &tauri::AppHandle) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn stop_history_keyboard_capture_text(app: &tauri::AppHandle) -> String {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let _ = app.run_on_main_thread(move || {
+        let text = crate::platform::stop_keyboard_capture_text();
+        let _ = tx.send(text);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stop_history_keyboard_capture_text(_app: &tauri::AppHandle) -> String {
+    String::new()
+}
+
 #[tauri::command]
 pub async fn recognize_history_third_party(
     app: tauri::AppHandle,
@@ -793,7 +930,12 @@ pub async fn recognize_history_third_party(
 
     let use_virtual_mic_for_history = true;
 
-    // 3. Start virtual mic and route system default input to it if needed.
+    // 3. Start the virtual mic producer before routing the system default input.
+    if use_virtual_mic_for_history {
+        ensure_history_virtual_mic_ready()?;
+    }
+
+    // 4. Route system default input to the virtual mic if needed.
     //    Third-party input methods such as Doubao usually listen to the system
     //    default microphone, so history re-recognition must temporarily make
     //    VoiceMind Mic the default input before the shortcut starts recording.
@@ -817,99 +959,35 @@ pub async fn recognize_history_third_party(
         { None::<()> }
     };
 
-    if use_virtual_mic_for_history {
-        let (active, _) = crate::network::get_virtual_mic_info();
-        if !active {
-            match crate::virtual_mic::VirtualMicHandle::start("CABLE") {
-                Ok(queue) => {
-                    crate::network::set_global_virtual_mic(queue);
-                    info!("Third-party re-recognition: auto-started virtual mic");
-                }
-                Err(e) => {
-                    return Err(format!("Failed to start virtual mic: {}", e));
-                }
-            }
-        }
-    }
-
-    // 4. Read and parse WAV file
+    // 5. Read and parse WAV file
     let wav_bytes = std::fs::read(&audio_path)
         .map_err(|e| format!("Failed to read audio: {}", e))?;
     let pcm_start = find_pcm_start(&wav_bytes)?;
     let wav_info = parse_wav_header(&wav_bytes)?;
     let pcm_data = &wav_bytes[pcm_start..];
 
-    // 5. Convert to virtual mic format (48kHz mono)
+    // 6. Convert to virtual mic format (48kHz mono)
     let converted = crate::network::convert_pcm16_to_virtual_mic_format(
         pcm_data, wav_info.sample_rate, wav_info.channels,
     );
+    if converted.is_empty() {
+        return Err("History audio is empty after conversion".to_string());
+    }
 
-    // 6. Parse shortcut and press key down
+    // 7. Parse shortcut and press key down
     let keys = crate::injection::parse_shortcut(&tp_settings.shortcut)
         .map_err(|e| format!("Failed to parse shortcut: {}", e))?;
     let saved_clipboard = crate::platform::get_clipboard_text().unwrap_or_default();
 
-    // 7. Prepare a native text sink so third-party input methods (Doubao, etc.)
+    // 8. Prepare a native text sink so third-party input methods (Doubao, etc.)
     //    can inject recognized text through the macOS responder chain. This is
     //    created only after preflight work succeeds so error paths do not leave
     //    hidden focus targets or keyboard captures behind.
-    let native_text_sink_ptr: Option<usize> = {
-        #[cfg(target_os = "macos")]
-        {
-            let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
-            let app_handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                use tauri::Manager;
-                let result = if let Some(window) = app_handle.get_webview_window("main") {
-                    if let Ok(ns_view) = window.ns_view() {
-                        unsafe {
-                            let sink = crate::platform::create_native_text_sink(ns_view as cocoa::base::id);
-                            if sink == cocoa::base::nil {
-                                None
-                            } else {
-                                Some(sink as usize)
-                            }
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                let _ = tx.send(result);
-            });
-            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-                Ok(ptr) => {
-                    if ptr.is_some() {
-                        info!("Native text sink created on main thread");
-                    } else {
-                        info!("Native text sink creation returned nil, will use clipboard fallback");
-                    }
-                    ptr
-                }
-                Err(e) => {
-                    info!("Native text sink creation timed out or failed: {}", e);
-                    None
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        { None }
-    };
+    let native_text_sink_ptr = create_history_native_text_sink(&app);
 
-    // 7b. Capture text typed by input methods that simulate keyboard input
+    // 8b. Capture text typed by input methods that simulate keyboard input
     //     instead of inserting through the native responder chain.
-    #[cfg(target_os = "macos")]
-    let has_keyboard_capture: bool = {
-        let (tx, rx) = std::sync::mpsc::channel::<bool>();
-        let _ = app.run_on_main_thread(move || {
-            let result = crate::platform::start_keyboard_capture();
-            let _ = tx.send(result);
-        });
-        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let has_keyboard_capture: bool = false;
+    let has_keyboard_capture = start_history_keyboard_capture(&app);
 
     let delay = tp_settings.pre_delay_ms;
     if delay > 0 {
@@ -925,17 +1003,58 @@ pub async fn recognize_history_third_party(
         info!("Third-party re-recognition: toggle tap released");
     }
 
-    // 8. Feed audio to virtual mic in chunks
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+
+    // 9. Feed the saved history audio to the virtual mic in real-time chunks.
     let chunk_size = 4800; // ~50ms of 48kHz 16-bit mono
+    let mut pushed_bytes = 0usize;
+    let mut pushed_chunks = 0usize;
+    let mut playback_error: Option<String> = None;
     for chunk in converted.chunks(chunk_size) {
-        crate::network::push_to_virtual_mic(chunk);
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        let accepted = crate::network::push_to_virtual_mic(chunk);
+        if accepted == 0 {
+            playback_error = Some(
+                "History audio was not accepted by the virtual microphone".to_string(),
+            );
+            break;
+        }
+
+        pushed_bytes += accepted;
+        pushed_chunks += 1;
+        if pushed_chunks == 1 {
+            info!(
+                "Third-party re-recognition: first history audio chunk sent to virtual mic, input={} bytes @{}Hz/{}ch, output={} bytes @{}Hz/1ch",
+                pcm_data.len(),
+                wav_info.sample_rate,
+                wav_info.channels,
+                accepted,
+                crate::network::VIRTUAL_MIC_SAMPLE_RATE
+            );
+        }
+
+        let chunk_samples = accepted / 2;
+        let chunk_duration_ms = ((chunk_samples as u64 * 1000)
+            / crate::network::VIRTUAL_MIC_SAMPLE_RATE as u64)
+            .max(10);
+        tokio::time::sleep(std::time::Duration::from_millis(chunk_duration_ms)).await;
     }
 
-    // 9. Wait a bit for the last audio to be consumed
+    if pushed_bytes == 0 && playback_error.is_none() {
+        playback_error = Some(
+            "History audio was not accepted by the virtual microphone".to_string(),
+        );
+    }
+    if playback_error.is_none() {
+        info!(
+            "Third-party re-recognition: history audio sent to virtual mic, total={} bytes, chunks={}",
+            pushed_bytes, pushed_chunks
+        );
+    }
+
+    // 10. Wait a bit for the last audio to be consumed
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    // 10. Release shortcut (hold mode)
+    // 11. Release shortcut (hold mode)
     if mode != "toggle" {
         crate::injection::shortcut_key_up(&keys);
         info!("Third-party re-recognition: shortcut key_up");
@@ -947,6 +1066,17 @@ pub async fn recognize_history_third_party(
     }
 
     info!("Third-party re-recognition: audio playback complete for {}", id);
+
+    if let Some(error) = playback_error {
+        if let Some(ptr) = native_text_sink_ptr {
+            remove_history_native_text_sink(&app, ptr);
+        }
+        if has_keyboard_capture {
+            let _ = stop_history_keyboard_capture_text(&app);
+        }
+        drop(default_input_guard);
+        return Err(error);
+    }
 
     // Wait for the third-party input method to finish recognition.
     // 豆包 does streaming recognition + final optimization, which can take
@@ -962,52 +1092,30 @@ pub async fn recognize_history_third_party(
             let wait_ms = if attempt == 0 { 3000 } else { 2000 };
             tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
 
-            let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
-            let _ = app.run_on_main_thread(move || {
-                let result = unsafe {
-                    crate::platform::poll_native_text_sink(ptr as cocoa::base::id)
-                };
-                let _ = tx.send(result);
-            });
-            match rx.recv_timeout(std::time::Duration::from_secs(3)) {
-                Ok(Some(text)) => {
-                    info!("Third-party re-recognition: captured text on attempt {} ({} chars)", attempt + 1, text.len());
-                    captured_text = Some(text);
-                    break;
-                }
-                Ok(None) => {
-                    info!("Third-party re-recognition: text sink still empty on attempt {}", attempt + 1);
-                }
-                Err(_) => {
-                    info!("Third-party re-recognition: text sink poll timed out on attempt {}", attempt + 1);
-                    break;
-                }
+            if let Some(text) = poll_history_native_text_sink(&app, ptr) {
+                info!(
+                    "Third-party re-recognition: captured text on attempt {} ({} chars)",
+                    attempt + 1,
+                    text.len()
+                );
+                captured_text = Some(text);
+                break;
+            } else {
+                info!(
+                    "Third-party re-recognition: text sink still empty on attempt {}",
+                    attempt + 1
+                );
             }
         }
 
         // Clean up: remove the text field from the view hierarchy
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let _ = app.run_on_main_thread(move || {
-            unsafe {
-                crate::platform::remove_native_text_sink(ptr as cocoa::base::id);
-            }
-            let _ = tx.send(());
-        });
-        let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+        remove_history_native_text_sink(&app, ptr);
     }
 
     // Always stop CGEvent keyboard capture, even when NSTextView already caught
     // the result. Leaving the tap alive can steal later recognition attempts.
     let keyboard_capture_text = if has_keyboard_capture {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let _ = app.run_on_main_thread(move || {
-            let text = crate::platform::stop_keyboard_capture_text();
-            let _ = tx.send(text);
-        });
-        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(text) => text,
-            Err(_) => String::new(),
-        }
+        stop_history_keyboard_capture_text(&app)
     } else {
         String::new()
     };
