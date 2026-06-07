@@ -6285,6 +6285,7 @@ dependencies = [
  "cocoa",
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
+ "coreaudio-rs",
  "cpal",
  "dirs 5.0.1",
  "flate2",

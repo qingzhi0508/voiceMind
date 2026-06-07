@@ -791,8 +791,33 @@ pub async fn recognize_history_third_party(
         return Err("Third-party ASR shortcut not configured".to_string());
     }
 
-    // 3. Start virtual mic if needed
-    if tp_settings.use_virtual_mic {
+    let use_virtual_mic_for_history = true;
+
+    // 3. Start virtual mic and route system default input to it if needed.
+    //    Third-party input methods such as Doubao usually listen to the system
+    //    default microphone, so history re-recognition must temporarily make
+    //    VoiceMind Mic the default input before the shortcut starts recording.
+    let default_input_guard = {
+        #[cfg(target_os = "macos")]
+        {
+            if use_virtual_mic_for_history {
+                let guard = crate::platform::switch_default_input_to_virtual_mic()?;
+                if let Some(ref guard) = guard {
+                    info!(
+                        "Third-party re-recognition: default input guard active, previous={}",
+                        guard.previous_device_name()
+                    );
+                }
+                guard
+            } else {
+                None
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        { None::<()> }
+    };
+
+    if use_virtual_mic_for_history {
         let (active, _) = crate::network::get_virtual_mic_info();
         if !active {
             match crate::virtual_mic::VirtualMicHandle::start("CABLE") {
@@ -1015,6 +1040,8 @@ pub async fn recognize_history_third_party(
         "Third-party re-recognition: result = {} (sources checked: NSTextView, CGEvent tap, clipboard)",
         if captured_text.is_some() { format!("captured {} chars", captured_text.as_ref().unwrap().len()) } else { "NONE".to_string() }
     );
+
+    drop(default_input_guard);
 
     if let Some(text) = captured_text {
         let mut store = state.history_store.lock().await;

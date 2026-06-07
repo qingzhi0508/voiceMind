@@ -42,6 +42,16 @@ const checks = [
       && files.commands.includes("sources checked: NSTextView, CGEvent tap, clipboard"),
   },
   {
+    name: "history third-party recognition routes saved audio through the virtual microphone input",
+    pass: files.commands.includes("switch_default_input_to_virtual_mic")
+      && files.commands.includes("default_input_guard")
+      && files.commands.includes("let use_virtual_mic_for_history = true;")
+      && files.macosPlatform.includes("DefaultInputDeviceGuard")
+      && files.macosPlatform.includes("find_input_device_by_name")
+      && files.macosPlatform.includes("restored default input device")
+      && files.macosPlatform.includes("VoiceMind Mic"),
+  },
+  {
     name: "frontend checks platform-specific virtual audio driver status before saving third-party settings",
     pass: files.app.includes("check_third_party_virtual_audio_driver")
       && files.app.includes("renderThirdPartyDriverStatus")

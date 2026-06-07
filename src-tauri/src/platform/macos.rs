@@ -10,6 +10,14 @@ use objc::runtime::{Object, BOOL};
 use cocoa::foundation::{NSData, NSString, NSUInteger};
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
+use coreaudio::sys::{
+    kAudioDevicePropertyDeviceNameCFString, kAudioHardwareNoError,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices,
+    kAudioObjectPropertyElementMaster, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeInput, kAudioObjectSystemObject, AudioDeviceID,
+    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectPropertyAddress,
+    AudioObjectSetPropertyData,
+};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use std::path::Path;
@@ -21,6 +29,197 @@ use super::types::*;
 
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+}
+
+// ---------------------------------------------------------------------------
+// CoreAudio default input helpers
+// ---------------------------------------------------------------------------
+
+pub struct DefaultInputDeviceGuard {
+    previous_device: AudioDeviceID,
+    previous_device_name: String,
+    target_device: AudioDeviceID,
+}
+
+impl DefaultInputDeviceGuard {
+    pub fn previous_device_name(&self) -> &str {
+        &self.previous_device_name
+    }
+}
+
+impl Drop for DefaultInputDeviceGuard {
+    fn drop(&mut self) {
+        if self.previous_device == 0 || self.previous_device == self.target_device {
+            return;
+        }
+        match set_default_input_device(self.previous_device) {
+            Ok(()) => info!(
+                "Third-party re-recognition: restored default input device to {}",
+                self.previous_device_name
+            ),
+            Err(e) => warn!(
+                "Third-party re-recognition: failed to restore default input device {}: {}",
+                self.previous_device_name, e
+            ),
+        }
+    }
+}
+
+pub fn switch_default_input_to_virtual_mic() -> Result<Option<DefaultInputDeviceGuard>, String> {
+    let current = get_default_input_device()?;
+    let current_name = get_audio_device_name(current).unwrap_or_else(|| format!("AudioDevice {}", current));
+    let target = find_input_device_by_name("VoiceMind Mic")
+        .ok_or_else(|| "未找到 VoiceMind Mic 输入设备，请确认驱动已安装并在系统音频设备列表中可见。".to_string())?;
+
+    if current == target {
+        info!(
+            "Third-party re-recognition: default input already VoiceMind Mic ({})",
+            current_name
+        );
+        return Ok(None);
+    }
+
+    let target_name = get_audio_device_name(target).unwrap_or_else(|| "VoiceMind Mic".to_string());
+    set_default_input_device(target)?;
+    info!(
+        "Third-party re-recognition: switched default input from {} to {}",
+        current_name, target_name
+    );
+
+    Ok(Some(DefaultInputDeviceGuard {
+        previous_device: current,
+        previous_device_name: current_name,
+        target_device: target,
+    }))
+}
+
+fn get_default_input_device() -> Result<AudioDeviceID, String> {
+    let address = AudioObjectPropertyAddress {
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMaster,
+    };
+    let mut device: AudioDeviceID = 0;
+    let mut data_size = std::mem::size_of::<AudioDeviceID>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut data_size,
+            &mut device as *mut _ as *mut _,
+        )
+    };
+    if status != kAudioHardwareNoError as i32 {
+        return Err(format!("读取系统默认输入设备失败: OSStatus {}", status));
+    }
+    if device == 0 {
+        return Err("系统没有默认输入设备".to_string());
+    }
+    Ok(device)
+}
+
+fn set_default_input_device(device: AudioDeviceID) -> Result<(), String> {
+    let address = AudioObjectPropertyAddress {
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMaster,
+    };
+    let data_size = std::mem::size_of::<AudioDeviceID>() as u32;
+    let status = unsafe {
+        AudioObjectSetPropertyData(
+            kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            data_size,
+            &device as *const _ as *const _,
+        )
+    };
+    if status != kAudioHardwareNoError as i32 {
+        return Err(format!("设置系统默认输入设备失败: OSStatus {}", status));
+    }
+    Ok(())
+}
+
+fn find_input_device_by_name(pattern: &str) -> Option<AudioDeviceID> {
+    let needle = pattern.to_ascii_lowercase();
+    match list_input_device_ids() {
+        Ok(devices) => devices.into_iter().find(|device| {
+            get_audio_device_name(*device)
+                .map(|name| name.to_ascii_lowercase().contains(&needle))
+                .unwrap_or(false)
+        }),
+        Err(e) => {
+            warn!("Failed to list input devices for {}: {}", pattern, e);
+            None
+        }
+    }
+}
+
+fn list_input_device_ids() -> Result<Vec<AudioDeviceID>, String> {
+    let address = AudioObjectPropertyAddress {
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeInput,
+        mElement: kAudioObjectPropertyElementMaster,
+    };
+    let mut data_size = 0u32;
+    let status = unsafe {
+        AudioObjectGetPropertyDataSize(
+            kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut data_size,
+        )
+    };
+    if status != kAudioHardwareNoError as i32 {
+        return Err(format!("读取输入设备列表大小失败: OSStatus {}", status));
+    }
+
+    let count = data_size as usize / std::mem::size_of::<AudioDeviceID>();
+    let mut devices = vec![0 as AudioDeviceID; count];
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut data_size,
+            devices.as_mut_ptr() as *mut _,
+        )
+    };
+    if status != kAudioHardwareNoError as i32 {
+        return Err(format!("读取输入设备列表失败: OSStatus {}", status));
+    }
+    Ok(devices)
+}
+
+fn get_audio_device_name(device: AudioDeviceID) -> Option<String> {
+    let address = AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyDeviceNameCFString,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMaster,
+    };
+    let mut cf_string_ref: core_foundation::string::CFStringRef = std::ptr::null_mut();
+    let mut data_size = std::mem::size_of::<core_foundation::string::CFStringRef>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut data_size,
+            &mut cf_string_ref as *mut _ as *mut _,
+        )
+    };
+    if status != kAudioHardwareNoError as i32 || cf_string_ref.is_null() {
+        return None;
+    }
+
+    let cf_string = unsafe { CFString::wrap_under_create_rule(cf_string_ref) };
+    Some(cf_string.to_string())
 }
 
 // ---------------------------------------------------------------------------
