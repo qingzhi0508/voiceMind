@@ -55,7 +55,6 @@ const speechEngineHint = document.getElementById("speech-engine-hint");
 const cloudEngineStatus = document.getElementById("engine-status-cloud");
 const qwen3EngineStatus = document.getElementById("engine-status-qwen3");
 const thirdPartyEngineStatus = document.getElementById("engine-status-third-party");
-const btnDownloadQwen3Binary = document.getElementById("btn-download-qwen3-binary");
 const configPanel = document.getElementById("config-panel");
 const configPanelBackdrop = document.getElementById("config-panel-backdrop");
 const configPanelBack = document.getElementById("config-panel-back");
@@ -458,19 +457,6 @@ function updateSpeechEngineActions() {
     thirdPartyEngineStatus.title = t("speech.thirdParty");
   }
 
-  if (btnDownloadQwen3Binary) {
-    if (!state.qwen3BinaryAvailable && !state.qwen3BinaryDownloading) {
-      btnDownloadQwen3Binary.hidden = false;
-      btnDownloadQwen3Binary.textContent = t("speech.downloadEngine");
-      btnDownloadQwen3Binary.disabled = false;
-    } else if (state.qwen3BinaryDownloading) {
-      btnDownloadQwen3Binary.hidden = false;
-      btnDownloadQwen3Binary.textContent = t("speech.downloading");
-      btnDownloadQwen3Binary.disabled = true;
-    } else {
-      btnDownloadQwen3Binary.hidden = true;
-    }
-  }
   updateEngineHint(hintText);
 }
 function renderEngineSelection() {
@@ -1274,23 +1260,6 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       }
     });
 
-    // Download Qwen3 binary button
-    if (btnDownloadQwen3Binary) {
-      btnDownloadQwen3Binary.addEventListener("click", async event => {
-        event.stopPropagation();
-        if (state.qwen3BinaryDownloading) return;
-        state.qwen3BinaryDownloading = true;
-        updateSpeechEngineActions();
-        try {
-          await invoke("download_qwen3_binary");
-        } catch (e) {
-          toast(`下载引擎失败: ${e}`);
-          state.qwen3BinaryDownloading = false;
-          updateSpeechEngineActions();
-        }
-      });
-    }
-
     const saveQwen3ConfigBtn = document.getElementById("save-qwen3-config");
     if (saveQwen3ConfigBtn) {
       saveQwen3ConfigBtn.addEventListener("click", saveQwen3Config);
@@ -1880,15 +1849,9 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           updateSpeechEngineActions();
           renderEngineSelection();
         } else if (p.status === "extracting") {
-          if (btnDownloadQwen3Binary) {
-            btnDownloadQwen3Binary.textContent = "正在解压...";
-          }
+          // extracting
         } else if (p.status === "downloading") {
           state.qwen3BinaryDownloading = true;
-          if (btnDownloadQwen3Binary) {
-            const pct = Math.round((p.progress || 0) * 100);
-            btnDownloadQwen3Binary.textContent = `下载中 ${pct}%`;
-          }
         }
       }));
     }
