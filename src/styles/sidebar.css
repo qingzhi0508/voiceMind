@@ -59,7 +59,7 @@
   gap: 6px;
 }
 .nav.secondary {
-  margin-top: auto;
+  margin-top: 0;
 }
 
 /* Nav items — pill style */
@@ -130,6 +130,8 @@
 
 /* Sidebar status */
 .sidebar-status {
+  margin-top: auto;
+  flex-shrink: 0;
   padding: var(--space-md);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);

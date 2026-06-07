@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 const files = {
   appCss: fs.readFileSync("src/styles/app.css", "utf8"),
+  sidebarCss: fs.readFileSync("src/styles/sidebar.css", "utf8"),
   index: fs.readFileSync("src/index.html", "utf8"),
   overlay: fs.readFileSync("src/overlay.html", "utf8"),
   layout: fs.readFileSync("src/app/layout.js", "utf8"),
@@ -24,6 +25,11 @@ const checks = [
     name: "sidebar navigation binds nav data-page values to pages",
     pass: files.layout.includes("item.dataset.page")
       && files.layout.includes("showPage(item.dataset.page"),
+  },
+  {
+    name: "sidebar connection status is anchored to the bottom of the sidebar",
+    pass: /\.sidebar-status\s*\{[^}]*margin-top:\s*auto/.test(files.sidebarCss)
+      && !/\.nav\.secondary\s*\{[^}]*margin-top:\s*auto/.test(files.sidebarCss),
   },
 ];
 

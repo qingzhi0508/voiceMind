@@ -873,6 +873,9 @@ pub struct HistoryAudioData {
     pub duration_ms: Option<u64>,
 }
 
+const HISTORY_PLAYBACK_TARGET_PEAK: i32 = 26_000;
+const HISTORY_PLAYBACK_MAX_GAIN: f32 = 80.0;
+
 #[derive(Debug, Clone)]
 struct WavInfo {
     data_bytes: usize,
@@ -922,6 +925,68 @@ fn read_history_wav_info(path: &str) -> Result<WavInfo, String> {
         data_bytes: bytes.len(),
         duration_ms: Some((pcm_len as u64 * 1000) / (sample_rate as u64 * channels as u64 * 2)),
     })
+}
+
+fn normalize_history_playback_wav(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("Invalid WAV audio file".to_string());
+    }
+
+    let mut offset = 12usize;
+    let mut bits_per_sample = 0u16;
+    let mut data_start = None;
+    let mut data_len = 0usize;
+
+    while offset + 8 <= bytes.len() {
+        let chunk_id = &bytes[offset..offset + 4];
+        let chunk_len = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let chunk_start = offset + 8;
+        let chunk_end = chunk_start.saturating_add(chunk_len).min(bytes.len());
+
+        if chunk_id == b"fmt " && chunk_end >= chunk_start + 16 {
+            bits_per_sample = u16::from_le_bytes(bytes[chunk_start + 14..chunk_start + 16].try_into().unwrap());
+        } else if chunk_id == b"data" {
+            data_start = Some(chunk_start);
+            data_len = chunk_end - chunk_start;
+            break;
+        }
+
+        offset = chunk_start + chunk_len + (chunk_len % 2);
+    }
+
+    if bits_per_sample != 16 {
+        return Err("Only 16-bit PCM WAV audio is supported".to_string());
+    }
+
+    let data_start = data_start.ok_or_else(|| "WAV file missing data chunk".to_string())?;
+    if data_len < 2 {
+        return Ok(bytes.to_vec());
+    }
+
+    let data_end = data_start + data_len;
+    let pcm = &bytes[data_start..data_end];
+    let peak = pcm
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as i32)
+        .map(i32::abs)
+        .max()
+        .unwrap_or(0);
+
+    if peak == 0 || peak >= HISTORY_PLAYBACK_TARGET_PEAK {
+        return Ok(bytes.to_vec());
+    }
+
+    let gain = (HISTORY_PLAYBACK_TARGET_PEAK as f32 / peak as f32).min(HISTORY_PLAYBACK_MAX_GAIN);
+    let mut normalized = bytes.to_vec();
+    for chunk in normalized[data_start..data_end].chunks_exact_mut(2) {
+        let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f32;
+        let amplified = (sample * gain)
+            .round()
+            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        chunk.copy_from_slice(&amplified.to_le_bytes());
+    }
+
+    Ok(normalized)
 }
 
 struct WavHeaderInfo {
@@ -1131,7 +1196,8 @@ pub async fn get_history_audio_data_url(state: State<'_, AppState>, id: String) 
     let audio_path = record.audio_path.ok_or_else(|| "History record has no audio file".to_string())?;
     let bytes = std::fs::read(&audio_path).map_err(|e| format!("Failed to read audio: {}", e))?;
     let duration_ms = read_history_wav_info(&audio_path).ok().and_then(|info| info.duration_ms).or(record.audio_duration_ms);
-    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+    let playback_bytes = normalize_history_playback_wav(&bytes).unwrap_or_else(|_| bytes.clone());
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &playback_bytes);
     Ok(HistoryAudioData { data_url: format!("data:audio/wav;base64,{}", encoded), bytes: bytes.len(), duration_ms })
 }
 
@@ -1843,4 +1909,58 @@ pub async fn save_third_party_settings(
     store.update(settings)?;
     tracing::info!("Third-party ASR settings saved");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_history_playback_wav;
+
+    fn test_wav_from_samples(samples: &[i16]) -> Vec<u8> {
+        let sample_rate = 16_000u32;
+        let channels = 1u16;
+        let bits_per_sample = 16u16;
+        let data_len = (samples.len() * 2) as u32;
+        let byte_rate = sample_rate * channels as u32 * (bits_per_sample as u32 / 8);
+        let block_align = channels * (bits_per_sample / 8);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&byte_rate.to_le_bytes());
+        bytes.extend_from_slice(&block_align.to_le_bytes());
+        bytes.extend_from_slice(&bits_per_sample.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn peak_i16(pcm: &[u8]) -> i32 {
+        pcm.chunks_exact(2)
+            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as i32)
+            .map(i32::abs)
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn history_playback_wav_is_normalized_for_quiet_recordings() {
+        let original = test_wav_from_samples(&[0, 180, -240, 500, -500, 120]);
+        let normalized = normalize_history_playback_wav(&original).expect("normalize playback wav");
+
+        assert_eq!(original.len(), normalized.len());
+        assert_eq!(&original[..44], &normalized[..44]);
+        assert_eq!(peak_i16(&original[44..]), 500);
+        assert!(
+            peak_i16(&normalized[44..]) >= 20_000,
+            "expected playback copy to be much louder"
+        );
+    }
 }
