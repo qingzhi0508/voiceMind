@@ -2232,6 +2232,7 @@ pub struct ThirdPartyAsrConfigPayload {
     pub enabled: bool,
     pub app_name: String,
     pub shortcut: String,
+    pub shortcut_mode: String,
     pub pre_delay_ms: u64,
     pub use_virtual_mic: bool,
 }
@@ -2250,6 +2251,11 @@ pub async fn save_third_party_settings(
     settings.third_party_asr.enabled = config.enabled;
     settings.third_party_asr.app_name = config.app_name;
     settings.third_party_asr.shortcut = config.shortcut;
+    settings.third_party_asr.shortcut_mode = if config.shortcut_mode.eq_ignore_ascii_case("toggle") {
+        "toggle".to_string()
+    } else {
+        "hold".to_string()
+    };
     settings.third_party_asr.pre_delay_ms = config.pre_delay_ms;
     settings.third_party_asr.use_virtual_mic = config.use_virtual_mic;
     store.update(settings)?;

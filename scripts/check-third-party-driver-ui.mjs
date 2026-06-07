@@ -66,6 +66,12 @@ const checks = [
       && files.network.includes("release_third_party_shortcut("),
   },
   {
+    name: "third-party shortcut mode selected in the UI is persisted by the backend",
+    pass: files.app.includes("shortcut_mode: shortcutMode")
+      && files.commands.includes("pub shortcut_mode: String")
+      && files.commands.includes("settings.third_party_asr.shortcut_mode"),
+  },
+  {
     name: "frontend checks platform-specific virtual audio driver status before saving third-party settings",
     pass: files.app.includes("check_third_party_virtual_audio_driver")
       && files.app.includes("renderThirdPartyDriverStatus")
