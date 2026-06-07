@@ -849,12 +849,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             recognizeButton.textContent = isRecognizing ? t("records.recognizing") : getSystemSpeechLabel();
             recognizeButton.addEventListener("click", event => {
               event.stopPropagation();
-              const engine = state.settings?.asr_engine || "local";
-              if (engine === "third_party") {
-                triggerThirdPartyRecognition(r, voiceRecord);
-              } else {
-                recognizeHistoryAudio(r);
-              }
+              // Re-recognition always uses built-in ASR to process the saved
+              // audio file directly. Third-party engines (like 豆包) are
+              // designed for live recording and don't reliably read from the
+              // virtual microphone, so re-routing saved audio through the
+              // virtual mic produces poor results.
+              recognizeHistoryAudio(r);
             });
             actionGroup.appendChild(recognizeButton);
 
