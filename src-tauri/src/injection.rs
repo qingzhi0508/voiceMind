@@ -127,17 +127,6 @@ mod macos_shortcut {
         MODIFIER_KEYCODES.contains(&keycode)
     }
 
-    pub fn modifier_flag_for_keycode(keycode: u16) -> u64 {
-        match keycode {
-            0x37 | 0x36 => 0x00100000, // kCGEventFlagMaskCommand
-            0x3B | 0x3E => 0x00040000, // kCGEventFlagMaskControl
-            0x3A | 0x3D => 0x00080000, // kCGEventFlagMaskAlternate
-            0x38 | 0x3C => 0x00020000, // kCGEventFlagMaskShift
-            0x3F => 0x00800000,        // kCGEventFlagMaskSecondaryFn
-            _ => 0,
-        }
-    }
-
     /// Parse a macOS shortcut string like "Cmd+Shift+S" into keycodes.
     /// Returns Vec<u16> where all elements are modifier keycodes except the last which is the final key.
     pub fn parse_shortcut(shortcut: &str) -> Result<Vec<u16>, String> {
@@ -259,25 +248,21 @@ mod macos_shortcut {
     pub fn get_modifier_flags(keys: &[u16]) -> u64 {
         let mut flags: u64 = 0;
         for &key in &keys[..keys.len().saturating_sub(1)] {
-            flags |= modifier_flag_for_keycode(key);
+            match key {
+                0x37 | 0x36 => flags |= 0x00100000, // kCGEventFlagMaskCommand
+                0x3B | 0x3E => flags |= 0x00040000, // kCGEventFlagMaskControl
+                0x3A | 0x3D => flags |= 0x00080000, // kCGEventFlagMaskAlternate
+                0x38 | 0x3C => flags |= 0x00020000, // kCGEventFlagMaskShift
+                0x3F => flags |= 0x00800000,        // kCGEventFlagMaskSecondaryFn
+                _ => {}
+            }
         }
         flags
-    }
-
-    pub fn get_modifier_flags_for_keys(keys: &[u16]) -> u64 {
-        keys.iter()
-            .fold(0, |flags, &key| flags | modifier_flag_for_keycode(key))
     }
 
     /// Get the final key (last element) from a parsed shortcut.
     pub fn get_final_keycode(keys: &[u16]) -> Option<u16> {
         keys.last().copied()
-    }
-
-    pub fn has_regular_final_key(keys: &[u16]) -> bool {
-        get_final_keycode(keys)
-            .map(|keycode| !is_modifier_keycode(keycode))
-            .unwrap_or(false)
     }
 }
 
@@ -369,7 +354,7 @@ pub fn shortcut_key_up(keys: &[u16]) {
 
 #[cfg(target_os = "macos")]
 pub fn shortcut_key_down(keys: &[u16]) {
-    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType};
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     if keys.is_empty() {
@@ -384,30 +369,17 @@ pub fn shortcut_key_down(keys: &[u16]) {
         }
     };
 
+    let flags = macos_shortcut::get_modifier_flags(keys);
     let final_keycode = macos_shortcut::get_final_keycode(keys);
-    let has_final_key = macos_shortcut::has_regular_final_key(keys);
-    let modifier_keys = if has_final_key {
-        &keys[..keys.len().saturating_sub(1)]
-    } else {
-        keys
-    };
-    let flags = if has_final_key {
-        macos_shortcut::get_modifier_flags(keys)
-    } else {
-        macos_shortcut::get_modifier_flags_for_keys(keys)
-    };
 
     // 1. Press each modifier key individually so the target app sees a
     //    realistic modifier-state change sequence.  Many apps (and macOS
     //    system shortcut handlers) will not recognise a shortcut if the
     //    modifier key-down events are missing.
-    let mut active_flags = 0u64;
+    let modifier_keys = &keys[..keys.len().saturating_sub(1)];
     for &keycode in modifier_keys {
-        active_flags |= macos_shortcut::modifier_flag_for_keycode(keycode);
         match CGEvent::new_keyboard_event(source.clone(), keycode, true) {
             Ok(event) => {
-                event.set_type(CGEventType::FlagsChanged);
-                event.set_flags(CGEventFlags::from_bits_truncate(active_flags));
                 event.post(CGEventTapLocation::HID);
             }
             Err(e) => {
@@ -419,11 +391,6 @@ pub fn shortcut_key_down(keys: &[u16]) {
     // Brief pause so the run-loop can deliver the modifier state to apps.
     if !modifier_keys.is_empty() {
         std::thread::sleep(std::time::Duration::from_millis(30));
-    }
-
-    if !has_final_key {
-        info!("macOS shortcut modifiers_down: keys={:?}, flags=0x{:x}", keys, flags);
-        return;
     }
 
     // 2. Press the final key with all modifier flags applied.
@@ -445,7 +412,7 @@ pub fn shortcut_key_down(keys: &[u16]) {
 
 #[cfg(target_os = "macos")]
 pub fn shortcut_key_up(keys: &[u16]) {
-    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType};
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     if keys.is_empty() {
@@ -460,55 +427,36 @@ pub fn shortcut_key_up(keys: &[u16]) {
         }
     };
 
+    let flags = macos_shortcut::get_modifier_flags(keys);
     let final_keycode = macos_shortcut::get_final_keycode(keys);
-    let has_final_key = macos_shortcut::has_regular_final_key(keys);
-    let modifier_keys = if has_final_key {
-        &keys[..keys.len().saturating_sub(1)]
-    } else {
-        keys
-    };
-    let flags = if has_final_key {
-        macos_shortcut::get_modifier_flags(keys)
-    } else {
-        macos_shortcut::get_modifier_flags_for_keys(keys)
-    };
 
     // 1. Release the final key first (still holding modifier flags).
-    if has_final_key {
-        if let Some(keycode) = final_keycode {
-            match CGEvent::new_keyboard_event(source.clone(), keycode, false) {
-                Ok(event) => {
-                    if flags != 0 {
-                        event.set_flags(CGEventFlags::from_bits_truncate(flags));
-                    }
-                    event.post(CGEventTapLocation::HID);
-                    info!("macOS shortcut key_up: keycode=0x{:x}", keycode);
+    if let Some(keycode) = final_keycode {
+        match CGEvent::new_keyboard_event(source.clone(), keycode, false) {
+            Ok(event) => {
+                if flags != 0 {
+                    event.set_flags(CGEventFlags::from_bits_truncate(flags));
                 }
-                Err(e) => {
-                    error!("Failed to create key_up CGEvent: {:?}", e);
-                }
+                event.post(CGEventTapLocation::HID);
+                info!("macOS shortcut key_up: keycode=0x{:x}", keycode);
+            }
+            Err(e) => {
+                error!("Failed to create key_up CGEvent: {:?}", e);
             }
         }
     }
 
     // 2. Release each modifier key in reverse order.
-    let mut active_flags = flags;
+    let modifier_keys = &keys[..keys.len().saturating_sub(1)];
     for &keycode in modifier_keys.iter().rev() {
-        active_flags &= !macos_shortcut::modifier_flag_for_keycode(keycode);
         match CGEvent::new_keyboard_event(source.clone(), keycode, false) {
             Ok(event) => {
-                event.set_type(CGEventType::FlagsChanged);
-                event.set_flags(CGEventFlags::from_bits_truncate(active_flags));
                 event.post(CGEventTapLocation::HID);
             }
             Err(e) => {
                 warn!("Failed to create modifier key_up event (0x{:x}): {:?}", keycode, e);
             }
         }
-    }
-
-    if !has_final_key {
-        info!("macOS shortcut modifiers_up: keys={:?}", keys);
     }
 }
 
@@ -517,28 +465,6 @@ pub fn shortcut_key_down(_keys: &[u16]) {}
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn shortcut_key_up(_keys: &[u16]) {}
-
-#[cfg(all(test, target_os = "macos"))]
-mod macos_shortcut_tests {
-    use super::parse_shortcut;
-
-    #[test]
-    fn fn_shortcut_is_modifier_only_with_secondary_fn_flag() {
-        let keys = parse_shortcut("Fn").expect("Fn should parse on macOS");
-        assert!(!super::macos_shortcut::has_regular_final_key(&keys));
-        assert_eq!(
-            super::macos_shortcut::get_modifier_flags_for_keys(&keys),
-            0x00800000
-        );
-    }
-
-    #[test]
-    fn ctrl_space_shortcut_keeps_regular_final_key() {
-        let keys = parse_shortcut("Ctrl+Space").expect("Ctrl+Space should parse on macOS");
-        assert!(super::macos_shortcut::has_regular_final_key(&keys));
-        assert_eq!(super::macos_shortcut::get_modifier_flags(&keys), 0x00040000);
-    }
-}
 
 // ─── Windows shortcut tests ───────────────────────────────────────────────
 
