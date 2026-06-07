@@ -4,6 +4,7 @@ const files = {
   index: fs.readFileSync("src/index.html", "utf8"),
   app: fs.readFileSync("src/app/app.js", "utf8"),
   commands: fs.readFileSync("src-tauri/src/commands.rs", "utf8"),
+  network: fs.readFileSync("src-tauri/src/network.rs", "utf8"),
   macosPlatform: fs.readFileSync("src-tauri/src/platform/macos.rs", "utf8"),
   main: fs.readFileSync("src-tauri/src/main.rs", "utf8"),
   nsis: fs.readFileSync("src-tauri/nsis/installer.nsh", "utf8"),
@@ -50,6 +51,19 @@ const checks = [
       && files.macosPlatform.includes("find_input_device_by_name")
       && files.macosPlatform.includes("restored default input device")
       && files.macosPlatform.includes("VoiceMind Mic"),
+  },
+  {
+    name: "live third-party recognition routes phone audio through the virtual microphone input",
+    pass: files.network.includes("third_party_default_input_guard")
+      && files.network.includes("release_third_party_default_input_guard")
+      && files.network.includes("cleanup_third_party_session")
+      && files.network.includes("Third-party ASR: default input guard active")
+      && files.network.includes("Third-party ASR: first audio chunk sent to virtual mic")
+      && files.network.includes("conn.third_party_default_input_guard = third_party_default_input_guard")
+      && files.network.includes('cleanup_third_party_session(conn, "manual stop");')
+      && files.network.includes('cleanup_third_party_session(&mut conn, "connection closed");')
+      && files.network.includes('cleanup_third_party_session(conn, "audio idle timeout");')
+      && files.network.includes("release_third_party_shortcut("),
   },
   {
     name: "frontend checks platform-specific virtual audio driver status before saving third-party settings",

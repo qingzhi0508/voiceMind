@@ -19,6 +19,11 @@ use uuid::Uuid;
 static VIRTUAL_MIC: std::sync::RwLock<Option<Arc<crate::virtual_mic::PcmQueue>>> =
     std::sync::RwLock::new(None);
 
+#[cfg(target_os = "macos")]
+type ThirdPartyDefaultInputGuard = crate::platform::DefaultInputDeviceGuard;
+#[cfg(not(target_os = "macos"))]
+type ThirdPartyDefaultInputGuard = ();
+
 /// Set the global virtual mic reference. Called from start_virtual_mic command.
 pub fn set_global_virtual_mic(vm: Arc<crate::virtual_mic::PcmQueue>) {
     if let Ok(mut guard) = VIRTUAL_MIC.write() {
@@ -115,6 +120,50 @@ pub fn get_virtual_mic_info() -> (bool, String) {
         }
     }
     (false, String::new())
+}
+
+fn prepare_third_party_default_input_guard() -> Result<Option<ThirdPartyDefaultInputGuard>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::switch_default_input_to_virtual_mic()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(None)
+    }
+}
+
+fn release_third_party_default_input_guard(guard: Option<ThirdPartyDefaultInputGuard>) {
+    if guard.is_some() {
+        info!("Third-party ASR: default input guard released");
+    }
+    drop(guard);
+}
+
+fn release_third_party_shortcut(
+    keys: Option<&Vec<u16>>,
+    mode: Option<&str>,
+    reason: &str,
+) {
+    if let Some(keys) = keys {
+        if mode == Some("toggle") {
+            crate::injection::shortcut_key_down(keys);
+            crate::injection::shortcut_key_up(keys);
+            info!("Third-party ASR: shortcut tapped again to stop {:?} ({})", keys, reason);
+        } else {
+            crate::injection::shortcut_key_up(keys);
+            info!("Third-party ASR: shortcut key_up {:?} ({})", keys, reason);
+        }
+    }
+}
+
+fn cleanup_third_party_session(conn: &mut Connection, reason: &str) {
+    let mode = conn.third_party_shortcut_mode.as_deref();
+    release_third_party_shortcut(conn.third_party_shortcut_keys.as_ref(), mode, reason);
+    conn.third_party_shortcut_keys = None;
+    conn.third_party_shortcut_mode = None;
+    release_third_party_default_input_guard(conn.third_party_default_input_guard.take());
 }
 
 const HEARTBEAT_INTERVAL_SECS: u64 = 30;
@@ -383,6 +432,7 @@ pub struct Connection {
     qwen3_onnx_state: Option<Qwen3OnnxState>,
     third_party_shortcut_keys: Option<Vec<u16>>,
     third_party_shortcut_mode: Option<String>,
+    third_party_default_input_guard: Option<ThirdPartyDefaultInputGuard>,
     pub audio_buffer: Vec<u8>,
     pub audio_sample_rate: u32,
     pub audio_channels: u32,
@@ -681,6 +731,7 @@ impl ConnectionManager {
             conn.current_session_id = None;
             conn.last_audio_activity = None;
             conn.streaming_cloud_asr = None;
+            cleanup_third_party_session(conn, "manual stop");
         }
 
         Ok(session_id)
@@ -730,6 +781,7 @@ async fn handle_connection(
                 qwen3_onnx_state: None,
                 third_party_shortcut_keys: None,
                 third_party_shortcut_mode: None,
+                third_party_default_input_guard: None,
                 audio_buffer: Vec::new(),
                 audio_sample_rate: 16000,
                 audio_channels: 1,
@@ -777,6 +829,8 @@ async fn handle_connection(
 
     if let Some(conn) = disconnected {
         info!("Connection {} closed", conn.id);
+        let mut conn = conn;
+        cleanup_third_party_session(&mut conn, "connection closed");
         // Abort Qwen3 VAD poll task if running
         if let Some(handle) = conn.qwen3_vad_poll_task {
             handle.abort();
@@ -1857,6 +1911,7 @@ async fn handle_audio_start(
 
     // Third-party ASR: prepare virtual mic first, then trigger the external app shortcut.
     let mut third_party_shortcut_mode = None;
+    let mut third_party_default_input_guard = None;
     let third_party_keys = if asr_engine == "third_party" {
         let tp_settings = {
             let settings = settings_store.lock().await;
@@ -1889,7 +1944,36 @@ async fn handle_audio_start(
             }
         }
 
-        if !virtual_mic_ready {
+        let mut input_ready = virtual_mic_ready;
+        if input_ready && tp_settings.use_virtual_mic {
+            match prepare_third_party_default_input_guard() {
+                Ok(guard) => {
+                    if let Some(ref guard) = guard {
+                        #[cfg(target_os = "macos")]
+                        info!(
+                            "Third-party ASR: default input guard active, previous={}",
+                            guard.previous_device_name()
+                        );
+                    }
+                    third_party_default_input_guard = guard;
+                }
+                Err(e) => {
+                    warn!(
+                        "Third-party ASR: failed to route default input to virtual mic: {}",
+                        e
+                    );
+                    let emitter = event_emitter.lock().await;
+                    emitter.emit_error(
+                        "third_party_default_input_failed".to_string(),
+                        format!("Failed to route default microphone to virtual microphone: {}", e),
+                        true,
+                    );
+                    input_ready = false;
+                }
+            }
+        }
+
+        if !input_ready {
             None
         } else if {
             #[cfg(windows)]
@@ -1944,6 +2028,10 @@ async fn handle_audio_start(
         None
     };
 
+    if asr_engine == "third_party" && third_party_keys.is_none() {
+        release_third_party_default_input_guard(third_party_default_input_guard.take());
+    }
+
     let mut conns = connections.write().await;
     if let Some(conn) = conns.get_mut(conn_id) {
         conn.state = ConnectionState::Listening;
@@ -1954,8 +2042,10 @@ async fn handle_audio_start(
         conn.qwen3_vad = qwen3_vad;
         conn.qwen3_vad_poll_task = qwen3_vad_poll_task;
         conn.qwen3_onnx_state = qwen3_onnx_state;
+        cleanup_third_party_session(conn, "new audio start");
         conn.third_party_shortcut_keys = third_party_keys;
         conn.third_party_shortcut_mode = third_party_shortcut_mode;
+        conn.third_party_default_input_guard = third_party_default_input_guard;
         conn.audio_buffer.clear();
         conn.audio_sample_rate = payload.sample_rate;
         conn.audio_channels = payload.channels;
@@ -2230,6 +2320,7 @@ async fn handle_audio_end(
         qwen3_onnx_state,
         third_party_keys,
         third_party_shortcut_mode,
+        mut third_party_default_input_guard,
     ) = {
         let mut conns = connections.write().await;
         let conn = conns.get_mut(conn_id).ok_or("Connection not found")?;
@@ -2246,6 +2337,7 @@ async fn handle_audio_end(
         let onnx = conn.qwen3_onnx_state.take();
         let tp_keys = conn.third_party_shortcut_keys.take();
         let tp_mode = conn.third_party_shortcut_mode.take();
+        let tp_default_input_guard = conn.third_party_default_input_guard.take();
         let buf = std::mem::take(&mut conn.audio_buffer);
         let sr = conn.audio_sample_rate;
         let ch = conn.audio_channels;
@@ -2254,6 +2346,7 @@ async fn handle_audio_end(
         let did = conn.device_id.clone();
         (
             buf, sr, ch, dn, sid, sk, did, streaming, vad, poll_task, onnx, tp_keys, tp_mode,
+            tp_default_input_guard,
         )
     };
 
@@ -2268,6 +2361,7 @@ async fn handle_audio_end(
     drop(emitter);
 
     if audio_data.is_empty() {
+        release_third_party_default_input_guard(third_party_default_input_guard.take());
         return Ok(());
     }
 
@@ -2293,16 +2387,12 @@ async fn handle_audio_end(
 
     // Third-party ASR: release shortcut keys, save the original audio, and skip built-in recognition/injection.
     if asr_engine == "third_party" {
-        if let Some(ref keys) = third_party_keys {
-            if third_party_shortcut_mode.as_deref() == Some("toggle") {
-                crate::injection::shortcut_key_down(keys);
-                crate::injection::shortcut_key_up(keys);
-                info!("Third-party ASR: shortcut tapped again to stop {:?}", keys);
-            } else {
-                crate::injection::shortcut_key_up(keys);
-                info!("Third-party ASR: shortcut key_up (reverse) {:?}", keys);
-            }
-        }
+        release_third_party_shortcut(
+            third_party_keys.as_ref(),
+            third_party_shortcut_mode.as_deref(),
+            "audio end",
+        );
+        release_third_party_default_input_guard(third_party_default_input_guard.take());
 
         let app_name = {
             let settings = settings_store.lock().await;
@@ -3056,6 +3146,7 @@ async fn audio_stream_watchdog_loop(
                 "Connection {} audio stream idle timeout; ending session {:?}",
                 conn_id, conn.current_session_id
             );
+            cleanup_third_party_session(conn, "audio idle timeout");
             conn.state = ConnectionState::Paired;
             conn.last_audio_activity = None;
             conn.audio_buffer.clear();
