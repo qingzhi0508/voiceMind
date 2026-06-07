@@ -137,28 +137,35 @@ async function playHistoryAudio(record) {
   else await audio.play();
 }
   async function triggerThirdPartyRecognition(record, container) {
+    const manualInput = ensureManualRecognitionInput(record, container);
+    manualInput.focus();
     try {
       const result = await invoke("recognize_history_third_party", { id: record.id });
       // Backend may return recognized text from clipboard
       if (result) {
-        state.history = state.history.map(item =>
-          item.id === record.id ? { ...item, text: result } : item
-        );
-        renderHistory();
-        toast("识别完成");
+        manualInput.setValue(result);
+        manualInput.scheduleSave();
         return;
       }
+      manualInput.focus();
     } catch (e) {
       toast(`${t("records.recognizeFailed")}${e}`);
       return;
     }
-    showManualRecognitionInput(record, container);
   }
 
-  function showManualRecognitionInput(record, container) {
-    // Remove existing input if any
+  function ensureManualRecognitionInput(record, container) {
     const existing = container.querySelector(".voice-manual-input");
-    if (existing) { existing.remove(); return; }
+    if (existing) {
+      const input = existing.querySelector(".voice-manual-input-field");
+      return {
+        focus: () => input?.focus(),
+        setValue: value => {
+          if (input) input.value = value || "";
+        },
+        scheduleSave: () => input?.dispatchEvent(new Event("input", { bubbles: true })),
+      };
+    }
 
     const wrapper = document.createElement("div");
     wrapper.className = "voice-manual-input";
@@ -211,7 +218,13 @@ async function playHistoryAudio(record) {
 
     wrapper.appendChild(input);
     container.appendChild(wrapper);
-    input.focus();
+    return {
+      focus: () => input.focus(),
+      setValue: value => {
+        input.value = value || "";
+      },
+      scheduleSave: () => input.dispatchEvent(new Event("input", { bubbles: true })),
+    };
   }
 
 async function recognizeHistoryAudio(record) {

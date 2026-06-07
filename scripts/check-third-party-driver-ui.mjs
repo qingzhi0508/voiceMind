@@ -43,6 +43,13 @@ const checks = [
       && files.commands.includes("sources checked: NSTextView, CGEvent tap, clipboard"),
   },
   {
+    name: "history third-party recognition focuses the record input before backend recognition and writes returned text into it",
+    pass: /async function triggerThirdPartyRecognition\(record, container\)[\s\S]*const manualInput = ensureManualRecognitionInput\(record, container\);[\s\S]*manualInput\.focus\(\);[\s\S]*await invoke\("recognize_history_third_party"/.test(files.app)
+      && files.app.includes("function ensureManualRecognitionInput(record, container)")
+      && files.app.includes("manualInput.setValue(result);")
+      && files.app.includes("manualInput.scheduleSave();"),
+  },
+  {
     name: "history third-party recognition routes saved audio through the virtual microphone input",
     pass: files.commands.includes("switch_default_input_to_virtual_mic")
       && files.commands.includes("default_input_guard")
