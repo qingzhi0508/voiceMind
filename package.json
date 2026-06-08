@@ -1,6 +1,6 @@
 {
   "name": "voice-mind-windows",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "VoiceMind for Windows",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,8 @@
     "check:macos-plist": "node scripts/check-macos-privacy-plist.mjs",
     "check:permissions-ui": "node scripts/check-permissions-ui.mjs",
     "tauri": "tauri",
-    "release:github": "powershell -ExecutionPolicy Bypass -File ./scripts/publish-github-release.ps1"
+    "release:github": "powershell -ExecutionPolicy Bypass -File ./scripts/publish-github-release.ps1",
+    "release:github:mac": "bash ./scripts/publish-github-release.sh"
   },
   "dependencies": {
     "@tauri-apps/plugin-process": "^2.3.1",

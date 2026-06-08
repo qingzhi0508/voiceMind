@@ -105,28 +105,52 @@ impl VirtualMicHandle {
 
         #[cfg(windows)]
         {
+            use std::sync::mpsc;
+
             let pattern = device_pattern.to_string();
             let q = queue.clone();
+            let (tx, rx) = mpsc::channel::<Result<(), String>>();
 
             let handle = std::thread::Builder::new()
                 .name("virtual-mic-audio".into())
                 .spawn(move || {
-                    if let Err(e) = run_audio_thread(&q, &pattern) {
-                        error!("[VirtualMic] Audio thread error: {}", e);
+                    // Initialize audio output first, then signal result
+                    match init_audio_output(&q, &pattern) {
+                        Ok(_stream) => {
+                            // Signal success
+                            let _ = tx.send(Ok(()));
+                            // Keep stream alive in the run loop
+                            while q.running.load(Ordering::SeqCst) {
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
+                            drop(_stream);
+                            info!("[VirtualMic] Stopped");
+                        }
+                        Err(e) => {
+                            error!("[VirtualMic] Audio init error: {}", e);
+                            let _ = tx.send(Err(e));
+                        }
                     }
                 })
                 .map_err(|e| format!("Failed to spawn audio thread: {}", e))?;
 
-            // Wait briefly for the thread to initialize
-            std::thread::sleep(std::time::Duration::from_millis(100));
-
-            if !queue.is_running() {
-                return Err("Audio thread failed to start — check device name".into());
+            // Wait up to 5 seconds for the audio thread to report success or failure
+            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                Ok(Ok(())) => {
+                    info!("[VirtualMic] Audio thread started successfully");
+                }
+                Ok(Err(e)) => {
+                    return Err(format!("Virtual microphone failed: {}", e));
+                }
+                Err(_) => {
+                    return Err(
+                        "Virtual microphone timed out — check that VB-Cable or a virtual \
+                         audio cable is installed"
+                            .into(),
+                    );
+                }
             }
 
-            // Store handle in global via static — we return the queue and lose the handle
-            // This is a limitation of the current API; on Windows the thread keeps running
-            // as long as the queue's running flag is true.
             let _ = handle; // thread runs until queue.running is false
 
             Ok(queue)
@@ -236,9 +260,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(windows)]
 use cpal::{default_host, Device, OutputCallbackInfo, SampleFormat, Stream, StreamConfig};
 
-/// The audio thread: owns cpal::Stream, runs until stopped.
+/// Initialize cpal output: find device, build stream, start playback.
+/// Returns the owned Stream on success (caller must keep it alive).
 #[cfg(windows)]
-fn run_audio_thread(queue: &Arc<PcmQueue>, device_pattern: &str) -> Result<(), String> {
+fn init_audio_output(queue: &Arc<PcmQueue>, device_pattern: &str) -> Result<Stream, String> {
     let host = default_host();
     let device = if device_pattern.is_empty() || device_pattern.eq_ignore_ascii_case("default") {
         host.default_output_device()
@@ -289,12 +314,19 @@ fn run_audio_thread(queue: &Arc<PcmQueue>, device_pattern: &str) -> Result<(), S
     queue.running.store(true, Ordering::SeqCst);
     info!("[VirtualMic] Started output to '{}'", dev_name);
 
+    Ok(stream)
+}
+
+/// The audio thread: owns cpal::Stream, runs until stopped.
+#[cfg(windows)]
+fn run_audio_thread(queue: &Arc<PcmQueue>, device_pattern: &str) -> Result<(), String> {
+    let _stream = init_audio_output(queue, device_pattern)?;
+
     // Keep thread alive — stream is dropped when thread exits
     while queue.running.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
-    drop(stream);
     info!("[VirtualMic] Stopped");
     Ok(())
 }
