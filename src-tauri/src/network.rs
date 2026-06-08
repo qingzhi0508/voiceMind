@@ -3175,6 +3175,28 @@ async fn handle_error(envelope: Envelope) -> Result<(), String> {
     Ok(())
 }
 
+/// Standalone keyword handler callable from BLE (no async needed).
+pub fn handle_keyword_standalone(envelope: &Envelope) {
+    let payload: Result<KeywordPayload, _> = serde_json::from_slice(&envelope.payload);
+    match payload {
+        Ok(p) => {
+            match p.action {
+                KeywordAction::Confirm => {
+                    info!("Keyword confirm (session={}, src=BLE)", p.session_id);
+                    crate::injection::simulate_return_key();
+                }
+                KeywordAction::Undo => {
+                    info!("Keyword undo (session={}, src=BLE)", p.session_id);
+                    crate::injection::simulate_undo();
+                }
+            }
+        }
+        Err(e) => {
+            warn!("Invalid keyword payload from BLE: {}", e);
+        }
+    }
+}
+
 async fn handle_keyword(envelope: Envelope) -> Result<(), String> {
     let payload: KeywordPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid keyword payload: {}", e))?;

@@ -640,6 +640,16 @@ impl BleManager {
                                 warn!("[BLE] Dropping {} — no ConnectionManager or paired device", msg_type);
                             }
                         }
+                        "keyword" => {
+                            // Keyword confirm/undo from iPhone — route directly to handler
+                            info!("[BLE] Keyword message from device: {}", env.device_id);
+                            crate::network::handle_keyword_standalone(&env);
+                        }
+                        "textMessage" | "error" => {
+                            info!("[BLE] {} message from device: {} ({} bytes payload)",
+                                env.type_, env.device_id, env.payload.len());
+                            // Can be extended to route through ConnectionManager if needed
+                        }
                         other => {
                             info!("[BLE] Unknown control type: {}", other);
                         }
