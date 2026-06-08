@@ -189,7 +189,9 @@ Invoke-Step "Generating latest.json updater manifest" {
     -ArtifactUrl $artifactUrl `
     -SignaturePath $updaterPair.Signature.FullName `
     -NotesPath $ReleaseNotesPath `
-    -OutputPath $manifestOutputPath
+    -OutputPath $manifestOutputPath `
+    -Repo $Repo `
+    -Tag $releaseTag
 }
 
 $uploadAssets = @()
