@@ -868,8 +868,15 @@ impl BleManager {
                 };
 
                 if let Some(ref pcm_data) = pcm {
-                    // Push to virtual microphone
-                    crate::network::push_to_virtual_mic(pcm_data);
+                    // Push to virtual microphone (resample to 48kHz first — virtual mic expects 48kHz)
+                    let vmic_audio = crate::network::convert_pcm16_to_virtual_mic_format(
+                        pcm_data,
+                        frame.sample_rate as u32,
+                        frame.channels as u32,
+                    );
+                    if !vmic_audio.is_empty() {
+                        crate::network::push_to_virtual_mic(&vmic_audio);
+                    }
 
                     // Feed directly into BLE pseudo-connection's audio buffer
                     // This bypasses the JSON envelope overhead for audio data
