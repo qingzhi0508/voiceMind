@@ -106,7 +106,7 @@ impl TextInjector {
         let _guard = WinForegroundWindowGuard::capture();
 
         let final_method = match self.method {
-            InjectionMethod::Auto => Self::detect_best_method(&window_info),
+            InjectionMethod::Auto => self.detect_best_method(&window_info),
             method => method,
         };
 
