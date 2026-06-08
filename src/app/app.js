@@ -2021,6 +2021,66 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           state.qwen3BinaryDownloading = true;
         }
       }));
+
+      // BLE state change event
+      unlisteners.push(await listen("ble-state-changed", event => {
+        const p = event.payload || {};
+        console.log("ble-state-changed:", p);
+        renderBleState(p);
+      }));
+    }
+
+    /* ===== BLE ===== */
+    const btnBleToggle = document.getElementById("btn-ble-toggle");
+    const bleStateText = document.getElementById("ble-state-text");
+    const bleDeviceText = document.getElementById("ble-device-text");
+    const bleStatusBadge = document.getElementById("ble-status-badge");
+
+    function renderBleState(p) {
+      const state = p.state || "uninitialized";
+      const labels = {
+        uninitialized: "未启用",
+        unavailable: "不可用",
+        advertising: "广播中...",
+        connected: "已连接",
+        error: "错误",
+      };
+      if (bleStateText) bleStateText.textContent = labels[state] || state;
+      if (bleDeviceText) bleDeviceText.textContent = p.device_name || "--";
+      if (bleStatusBadge) {
+        bleStatusBadge.textContent = labels[state] || state;
+        bleStatusBadge.className = "summary-badge" + (
+          state === "connected" ? " green" :
+          state === "advertising" ? " blue" :
+          state === "error" ? " red" : ""
+        );
+      }
+      if (btnBleToggle) {
+        const isActive = state === "advertising" || state === "connected";
+        btnBleToggle.textContent = isActive ? "停止蓝牙" : "启动蓝牙";
+        btnBleToggle.className = isActive ? "btn secondary" : "btn primary";
+      }
+    }
+
+    if (btnBleToggle) {
+      btnBleToggle.addEventListener("click", async () => {
+        if (!window.__TAURI__) return;
+        try {
+          const status = await invoke("ble_status");
+          const isActive = status.state === "advertising" || status.state === "connected";
+          if (isActive) {
+            await invoke("ble_stop");
+          } else {
+            await invoke("ble_start");
+          }
+          // Re-query status after toggle
+          const newStatus = await invoke("ble_status");
+          renderBleState(newStatus);
+        } catch (e) {
+          console.error("BLE toggle error:", e);
+          if (bleStatusBadge) { bleStatusBadge.textContent = "错误"; bleStatusBadge.className = "summary-badge red"; }
+        }
+      });
     }
 
     /* ===== Init ===== */
@@ -2138,5 +2198,11 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       // Secondary: try event listeners for real-time updates (optional)
       try { await bindEvents(); console.log("init: event listeners registered"); }
       catch (e) { console.warn("init: event listeners failed, polling only:", e); }
+
+      // Load initial BLE status (macOS only)
+      try {
+        const bleStatus = await invoke("ble_status");
+        renderBleState(bleStatus);
+      } catch (e) { /* BLE not available on this platform */ }
     }
     init();

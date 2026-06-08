@@ -177,17 +177,17 @@ const AUDIO_STREAM_IDLE_TIMEOUT_SECS: u64 = 3;
 /// incoming messages and subtract when serializing outgoing messages.
 const APPLE_EPOCH_OFFSET: f64 = 978307200.0;
 
-struct StreamingCloudAsrState {
-    session: Arc<Mutex<crate::asr::AsrSession>>,
+pub(crate) struct StreamingCloudAsrState {
+    pub(crate) session: Arc<Mutex<crate::asr::AsrSession>>,
     final_rx: tokio::sync::oneshot::Receiver<String>,
     latest_text: Arc<std::sync::Mutex<String>>,
 }
 
 /// State for VAD-based segmented Qwen3 recognition.
-struct Qwen3VadState {
-    vad: crate::vad::VadSession,
+pub(crate) struct Qwen3VadState {
+    pub(crate) vad: crate::vad::VadSession,
     /// Current speech segment audio buffer (accumulated during speech).
-    current_chunk: Vec<u8>,
+    pub(crate) current_chunk: Vec<u8>,
     /// Accumulated text from all completed segment recognitions (shared with background tasks).
     accumulated_text: Arc<std::sync::Mutex<String>>,
     /// Pending recognition task handles.
@@ -202,9 +202,9 @@ struct Qwen3VadState {
 
 /// State for ONNX-based streaming Qwen3 recognition.
 #[allow(dead_code)]
-struct Qwen3OnnxState {
+pub(crate) struct Qwen3OnnxState {
     engine: Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>,
-    audio_buffer: Arc<tokio::sync::Mutex<Vec<f32>>>,
+    pub(crate) audio_buffer: Arc<tokio::sync::Mutex<Vec<f32>>>,
     interval_handle: Option<tokio::task::JoinHandle<()>>,
     last_partial: Arc<std::sync::Mutex<String>>,
     cancel_token: tokio_util::sync::CancellationToken,
@@ -416,22 +416,30 @@ pub enum KeywordAction {
     Undo,
 }
 
+/// Writer abstraction — TCP connections write to a socket, BLE connections
+/// send via an mpsc channel that the BLE event loop drains to VM_STATUS.
+#[derive(Clone)]
+pub enum ConnectionWriter {
+    Tcp(Arc<Mutex<OwnedWriteHalf>>),
+    Ble(tokio::sync::mpsc::UnboundedSender<Vec<u8>>),
+}
+
 pub struct Connection {
     pub id: String,
     pub device_id: Option<String>,
     pub device_name: Option<String>,
     pub state: ConnectionState,
-    pub writer: Arc<Mutex<OwnedWriteHalf>>,
+    pub writer: ConnectionWriter,
     pub last_pong: Instant,
     pub secret_key: Option<String>,
     pub current_session_id: Option<String>,
     pub last_audio_activity: Option<Instant>,
     virtual_mic_bytes_sent: usize,
-    streaming_cloud_asr: Option<StreamingCloudAsrState>,
-    qwen3_vad: Option<Qwen3VadState>,
+    pub(crate) streaming_cloud_asr: Option<StreamingCloudAsrState>,
+    pub(crate) qwen3_vad: Option<Qwen3VadState>,
     /// Background task that polls VAD recognition results for partial display
     qwen3_vad_poll_task: Option<tokio::task::JoinHandle<()>>,
-    qwen3_onnx_state: Option<Qwen3OnnxState>,
+    pub(crate) qwen3_onnx_state: Option<Qwen3OnnxState>,
     third_party_shortcut_keys: Option<Vec<u16>>,
     third_party_shortcut_mode: Option<String>,
     third_party_default_input_guard: Option<ThirdPartyDefaultInputGuard>,
@@ -470,6 +478,11 @@ impl ConnectionManager {
             qwen3_onnx_engine: None,
             onnx_loading: None,
         }
+    }
+
+    /// Get a clone of the connections map Arc for direct audio buffer access.
+    pub fn connections(&self) -> Arc<RwLock<HashMap<String, Connection>>> {
+        self.connections.clone()
     }
 
     pub fn set_app_handle(&self, handle: tauri::AppHandle) {
@@ -738,6 +751,119 @@ impl ConnectionManager {
 
         Ok(session_id)
     }
+
+    // ── BLE pseudo-connection management ──────────────────────────────
+
+    /// Create a BLE pseudo-connection in the ConnectionManager.
+    /// Called by the BLE module when pairing succeeds.
+    /// `ble_sender` is a channel that the BLE event loop monitors to
+    /// send outgoing data via VM_STATUS notifications.
+    pub async fn create_ble_connection(
+        &self,
+        conn_id: String,
+        device_id: String,
+        device_name: String,
+        secret_key: String,
+        ble_sender: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    ) -> Result<(), String> {
+        info!("[BLE] Creating BLE pseudo-connection: {}", conn_id);
+        let mut conns = self.connections.write().await;
+        conns.insert(
+            conn_id.clone(),
+            Connection {
+                id: conn_id,
+                device_id: Some(device_id),
+                device_name: Some(device_name),
+                state: ConnectionState::Paired,
+                writer: ConnectionWriter::Ble(ble_sender),
+                last_pong: Instant::now(),
+                secret_key: Some(secret_key),
+                current_session_id: None,
+                last_audio_activity: None,
+                virtual_mic_bytes_sent: 0,
+                streaming_cloud_asr: None,
+                qwen3_vad: None,
+                qwen3_vad_poll_task: None,
+                qwen3_onnx_state: None,
+                third_party_shortcut_keys: None,
+                third_party_shortcut_mode: None,
+                third_party_default_input_guard: None,
+                audio_buffer: Vec::new(),
+                audio_sample_rate: 16000,
+                audio_channels: 1,
+            },
+        );
+        Ok(())
+    }
+
+    /// Remove a BLE pseudo-connection.
+    /// Called when the BLE peripheral disconnects.
+    pub async fn remove_ble_connection(&self, conn_id: &str) {
+        info!("[BLE] Removing BLE pseudo-connection: {}", conn_id);
+        let mut conns = self.connections.write().await;
+        if let Some(conn) = conns.remove(conn_id) {
+            // Clean up any active ASR sessions
+            drop(conn);
+        }
+    }
+
+    /// Process a BLE control message (audioStart/audioData/audioEnd)
+    /// through the same ASR pipeline as TCP connections.
+    pub async fn process_ble_message(
+        &self,
+        conn_id: &str,
+        envelope: Envelope,
+    ) -> Result<(), String> {
+        let message_type = MessageType::from_str(&envelope.type_)
+            .ok_or_else(|| format!("Unknown message type: {}", envelope.type_))?;
+
+        match message_type {
+            MessageType::AudioStart => {
+                handle_audio_start(
+                    conn_id,
+                    envelope,
+                    &self.connections,
+                    &self.event_emitter,
+                    self.asr_provider.as_ref()
+                        .ok_or("ASR provider not initialized")?,
+                    self.settings_store.as_ref()
+                        .ok_or("Settings store not initialized")?,
+                    self.qwen3_onnx_engine.as_ref(),
+                    self.onnx_loading.as_ref(),
+                )
+                .await
+            }
+            MessageType::AudioData => {
+                handle_audio_data(
+                    conn_id,
+                    envelope,
+                    &self.connections,
+                    &self.event_emitter,
+                )
+                .await
+            }
+            MessageType::AudioEnd => {
+                handle_audio_end(
+                    conn_id,
+                    envelope,
+                    &self.connections,
+                    &self.event_emitter,
+                    self.history_store.as_ref()
+                        .ok_or("History store not initialized")?,
+                    self.asr_provider.as_ref()
+                        .ok_or("ASR provider not initialized")?,
+                    self.settings_store.as_ref()
+                        .ok_or("Settings store not initialized")?,
+                    self.qwen3_onnx_engine.as_ref(),
+                )
+                .await
+            }
+            other => {
+                info!("[BLE] Ignoring message type via BLE pipeline: {:?}", other);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Default for ConnectionManager {
@@ -771,7 +897,7 @@ async fn handle_connection(
                 device_id: None,
                 device_name: None,
                 state: ConnectionState::Pending,
-                writer: writer.clone(),
+                writer: ConnectionWriter::Tcp(writer.clone()),
                 last_pong: Instant::now(),
                 secret_key: None,
                 current_session_id: None,
@@ -3198,7 +3324,6 @@ async fn send_envelope_to_connection<T: Serialize>(
 
     let frame =
         serde_json::to_vec(&envelope).map_err(|e| format!("Failed to encode envelope: {}", e))?;
-    let length = (frame.len() as u32).to_be_bytes();
 
     let writer = {
         let conns = connections.read().await;
@@ -3208,15 +3333,24 @@ async fn send_envelope_to_connection<T: Serialize>(
             .ok_or_else(|| format!("Connection not found: {}", conn_id))?
     };
 
-    let mut writer = writer.lock().await;
-    writer
-        .write_all(&length)
-        .await
-        .map_err(|e| format!("Failed to write frame length: {}", e))?;
-    writer
-        .write_all(&frame)
-        .await
-        .map_err(|e| format!("Failed to write frame body: {}", e))?;
+    match writer {
+        ConnectionWriter::Tcp(tcp_writer) => {
+            let length = (frame.len() as u32).to_be_bytes();
+            let mut w = tcp_writer.lock().await;
+            w.write_all(&length)
+                .await
+                .map_err(|e| format!("Failed to write frame length: {}", e))?;
+            w.write_all(&frame)
+                .await
+                .map_err(|e| format!("Failed to write frame body: {}", e))?;
+        }
+        ConnectionWriter::Ble(ble_sender) => {
+            // Send raw JSON frame — the BLE event loop handles VM_STATUS notification
+            ble_sender
+                .send(frame)
+                .map_err(|e| format!("Failed to send via BLE channel: {}", e))?;
+        }
+    }
     Ok(())
 }
 
@@ -3287,6 +3421,25 @@ fn generate_hmac_for_envelope(
     mac.update(message.as_bytes());
     let bytes = mac.finalize().into_bytes();
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Verify an HMAC for an envelope given the raw type string.
+/// Returns true if the provided HMAC matches the expected one.
+pub fn verify_hmac_for_envelope(
+    message_type: &str,
+    payload: &[u8],
+    unix_timestamp: f64,
+    device_id: &str,
+    secret_key: &str,
+    provided_hmac: &str,
+) -> bool {
+    // Convert string type to MessageType for the generate function
+    let mt = match MessageType::from_str(message_type) {
+        Some(mt) => mt,
+        None => return false,
+    };
+    let expected = generate_hmac_for_envelope(mt, payload, unix_timestamp, device_id, secret_key);
+    expected == provided_hmac
 }
 
 fn windows_device_id() -> String {

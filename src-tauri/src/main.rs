@@ -23,6 +23,9 @@ mod virtual_mic;
 #[cfg(target_os = "macos")]
 mod shm_ring;
 
+#[cfg(target_os = "macos")]
+mod ble;
+
 use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -51,6 +54,8 @@ pub struct AppState {
         Arc<Mutex<std::collections::VecDeque<crate::commands::InboundDataRecord>>>,
     pub qwen3_onnx_engine: Arc<std::sync::Mutex<Option<qwen3_onnx::engine::Qwen3AsrEngine>>>,
     pub onnx_loading: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "macos")]
+    pub ble_manager: Arc<ble::BleManager>,
 }
 
 /// Ensure Windows Firewall has an inbound rule allowing TCP connections to this app.
@@ -212,6 +217,8 @@ fn main() {
                 inbound_data_records: Arc::new(Mutex::new(std::collections::VecDeque::new())),
                 qwen3_onnx_engine: Arc::new(std::sync::Mutex::new(None)),
                 onnx_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                #[cfg(target_os = "macos")]
+                ble_manager: Arc::new(ble::BleManager::new()),
             };
 
             // Manage state first before accessing it
@@ -489,6 +496,12 @@ fn main() {
             commands::get_third_party_settings,
             commands::check_third_party_virtual_audio_driver,
             commands::save_third_party_settings,
+            #[cfg(target_os = "macos")]
+            commands::ble_start,
+            #[cfg(target_os = "macos")]
+            commands::ble_stop,
+            #[cfg(target_os = "macos")]
+            commands::ble_status,
             #[cfg(windows)]
             shortcut_recorder::start_shortcut_recording,
             #[cfg(windows)]

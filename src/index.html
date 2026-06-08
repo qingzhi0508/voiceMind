@@ -106,6 +106,23 @@
             </div>
             <div id="devices-list" class="list"></div>
           </div>
+          <!-- BLE Transport Card (macOS only) -->
+          <div class="card ble-card" id="ble-section">
+            <div class="card-title-row">
+              <h3>蓝牙传输</h3>
+              <div class="card-actions">
+                <span class="summary-badge" id="ble-status-badge">未启用</span>
+              </div>
+            </div>
+            <p class="ble-desc">通过 BLE 蓝牙直连传输语音，无需 WiFi 网络。</p>
+            <div class="ble-info-row">
+              <div class="mini"><div class="label">状态</div><div id="ble-state-text" class="value">--</div></div>
+              <div class="mini"><div class="label">设备</div><div id="ble-device-text" class="value">--</div></div>
+            </div>
+            <div class="toolbar">
+              <button id="btn-ble-toggle" class="btn primary" type="button">启动蓝牙</button>
+            </div>
+          </div>
         </section>
 
         <!-- RECORDS -->

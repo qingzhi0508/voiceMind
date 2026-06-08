@@ -405,3 +405,19 @@
     overflow-x: auto;
   }
 }
+
+/* ============================================================
+   BLE Card
+   ============================================================ */
+
+.ble-card .ble-desc {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  margin-bottom: 12px;
+}
+.ble-info-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}

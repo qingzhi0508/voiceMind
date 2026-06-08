@@ -744,6 +744,16 @@ pub async fn remove_paired_device(state: State<'_, AppState>, id: String) -> Res
 
 #[tauri::command]
 pub async fn get_connection_status(state: State<'_, AppState>) -> Result<Option<ConnectionStatus>, String> {
+    // Check BLE connection first — if a BLE device is connected/paired, report that
+    #[cfg(target_os = "macos")]
+    if let crate::ble::BleState::Connected { device_name } = state.ble_manager.state() {
+        return Ok(Some(ConnectionStatus {
+            connected: true,
+            name: Some(device_name),
+            device_id: None,
+        }));
+    }
+    // Fall back to TCP connection manager
     let manager = state.connection_manager.lock().await;
     Ok(manager.get_connected_device().await)
 }
@@ -2363,6 +2373,79 @@ pub async fn save_third_party_settings(
     store.update(settings)?;
     tracing::info!("Third-party ASR settings saved");
     Ok(())
+}
+
+// ============================================================
+// BLE (Bluetooth) commands — macOS only
+// ============================================================
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn ble_start(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
+    let mgr = state.ble_manager.clone();
+
+    // Wire up dependencies before starting
+    mgr.set_app_handle(app);
+
+    // Share the same PairingManager used by WiFi pairing (same pairing codes)
+    let pairing_mgr = state.pairing_manager.clone();
+    mgr.set_pairing_manager(pairing_mgr);
+
+    // Share the same ConnectionManager for ASR pipeline routing
+    let conn_mgr = state.connection_manager.clone();
+    mgr.set_connection_manager(conn_mgr);
+
+    mgr.start().await
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn ble_stop(state: State<'_, AppState>) -> Result<(), String> {
+    let mgr = state.ble_manager.clone();
+    mgr.stop().await
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BleStatusResult {
+    pub state: String,
+    pub device_name: Option<String>,
+    pub error: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn ble_status(state: State<'_, AppState>) -> Result<BleStatusResult, String> {
+    let mgr = state.ble_manager.clone();
+    let st = mgr.state();
+    let result = match &st {
+        crate::ble::BleState::Uninitialized => BleStatusResult {
+            state: "uninitialized".into(),
+            device_name: None,
+            error: None,
+        },
+        crate::ble::BleState::Unavailable => BleStatusResult {
+            state: "unavailable".into(),
+            device_name: None,
+            error: None,
+        },
+        crate::ble::BleState::Advertising => BleStatusResult {
+            state: "advertising".into(),
+            device_name: None,
+            error: None,
+        },
+        crate::ble::BleState::Connected { device_name } => BleStatusResult {
+            state: "connected".into(),
+            device_name: Some(device_name.clone()),
+            error: None,
+        },
+        crate::ble::BleState::Error { message } => BleStatusResult {
+            state: "error".into(),
+            device_name: None,
+            error: Some(message.clone()),
+        },
+    };
+    Ok(result)
 }
 
 #[cfg(test)]
