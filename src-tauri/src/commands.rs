@@ -504,6 +504,8 @@ pub struct ConnectionStatus {
     pub connected: bool,
     pub name: Option<String>,
     pub device_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -745,12 +747,12 @@ pub async fn remove_paired_device(state: State<'_, AppState>, id: String) -> Res
 #[tauri::command]
 pub async fn get_connection_status(state: State<'_, AppState>) -> Result<Option<ConnectionStatus>, String> {
     // Check BLE connection first — if a BLE device is connected/paired, report that
-    #[cfg(target_os = "macos")]
     if let crate::ble::BleState::Connected { device_name } = state.ble_manager.state() {
         return Ok(Some(ConnectionStatus {
             connected: true,
             name: Some(device_name),
             device_id: None,
+            transport: Some("ble".into()),
         }));
     }
     // Fall back to TCP connection manager
@@ -2379,7 +2381,6 @@ pub async fn save_third_party_settings(
 // BLE (Bluetooth) commands — macOS only
 // ============================================================
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn ble_start(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
     let mgr = state.ble_manager.clone();
@@ -2395,17 +2396,19 @@ pub async fn ble_start(state: State<'_, AppState>, app: tauri::AppHandle) -> Res
     let conn_mgr = state.connection_manager.clone();
     mgr.set_connection_manager(conn_mgr);
 
+    // Share the same SettingsStore for third-party ASR setup
+    let settings_store = state.settings_store.clone();
+    mgr.set_settings_store(settings_store);
+
     mgr.start().await
 }
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn ble_stop(state: State<'_, AppState>) -> Result<(), String> {
     let mgr = state.ble_manager.clone();
     mgr.stop().await
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BleStatusResult {
     pub state: String,
@@ -2413,7 +2416,6 @@ pub struct BleStatusResult {
     pub error: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn ble_status(state: State<'_, AppState>) -> Result<BleStatusResult, String> {
     let mgr = state.ble_manager.clone();
@@ -2447,6 +2449,7 @@ pub async fn ble_status(state: State<'_, AppState>) -> Result<BleStatusResult, S
     };
     Ok(result)
 }
+
 
 #[cfg(test)]
 mod tests {
