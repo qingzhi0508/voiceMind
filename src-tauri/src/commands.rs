@@ -1797,7 +1797,13 @@ pub fn get_app_debug_paths() -> Result<AppDebugPaths, String> {
         .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("app"))
         .map(|path| path.to_string_lossy().to_string());
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let bundle_path = exe
+        .ancestors()
+        .nth(1)
+        .map(|path| path.to_string_lossy().to_string());
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let bundle_path = None;
 
     Ok(AppDebugPaths {
