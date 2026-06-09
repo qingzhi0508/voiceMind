@@ -34,3 +34,9 @@ debug.log
 .idea/
 .cache/
 Thumbs.db
+
+# Marketing screenshots (local only)
+marketing/
+
+# Skills lock file (local only)
+skills-lock.json
