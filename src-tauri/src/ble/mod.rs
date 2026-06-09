@@ -969,18 +969,20 @@ impl BleManager {
 
     /// On BLE audio session start, check if third-party ASR is configured
     /// and trigger the shortcut key + virtual mic setup.
+    /// Mirrors the third-party setup in network.rs handle_audio_start.
     async fn setup_third_party_asr(
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
         settings_store: &Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>,
         app_handle: &Option<tauri::AppHandle>,
         paired_device_id: &Option<String>,
     ) {
-        // Read ASR engine setting
-        let asr_engine = settings_store.as_ref().and_then(|store| {
-            store.try_lock().ok().and_then(|guard| {
-                Some(guard.get().asr_engine.clone())
-            })
-        }).unwrap_or_default();
+        // Read ASR engine setting (use lock().await, not try_lock())
+        let asr_engine = if let Some(ref store) = settings_store {
+            let guard = store.lock().await;
+            guard.get().asr_engine.clone()
+        } else {
+            return;
+        };
 
         if asr_engine != "third_party" {
             return;
@@ -988,16 +990,13 @@ impl BleManager {
 
         info!("[BLE] Third-party ASR detected, setting up shortcut + virtual mic");
 
-        let tp_settings = settings_store.as_ref().and_then(|store| {
-            store.try_lock().ok().map(|guard| guard.get().third_party_asr.clone())
-        });
-
-        let tp = match tp_settings {
-            Some(s) => s,
-            None => {
-                warn!("[BLE] No third-party settings found");
-                return;
-            }
+        // Read third-party settings (hold lock briefly)
+        let tp = if let Some(ref store) = settings_store {
+            let guard = store.lock().await;
+            guard.get().third_party_asr.clone()
+        } else {
+            warn!("[BLE] No settings store");
+            return;
         };
 
         // Start virtual mic if configured
@@ -1015,13 +1014,31 @@ impl BleManager {
             }
         }
 
+        // Pre-delay (match WiFi path behavior)
+        let delay = tp.pre_delay_ms;
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
+
+        // Determine shortcut mode
+        let mode = if tp.shortcut_mode.eq_ignore_ascii_case("toggle") {
+            "toggle"
+        } else {
+            "hold"
+        };
+
         // Press shortcut key to trigger third-party app
         if !tp.shortcut.is_empty() {
             let keys = crate::injection::parse_shortcut(&tp.shortcut);
             match keys {
                 Ok(ref vk_codes) if !vk_codes.is_empty() => {
-                    info!("[BLE] Pressing third-party shortcut: {} keys", vk_codes.len());
+                    info!("[BLE] Pressing third-party shortcut: {} keys, mode={}", vk_codes.len(), mode);
                     crate::injection::shortcut_key_down(vk_codes);
+
+                    if mode == "toggle" {
+                        crate::injection::shortcut_key_up(vk_codes);
+                        info!("[BLE] Toggle mode: shortcut tap released {:?}", vk_codes);
+                    }
 
                     // Store shortcut keys in BLE pseudo-connection for later release
                     if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
@@ -1033,7 +1050,7 @@ impl BleManager {
                         let mut conns_guard = conns.write().await;
                         if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
                             conn.third_party_shortcut_keys = Some(vk_codes.clone());
-                            conn.third_party_shortcut_mode = Some(tp.shortcut_mode.clone());
+                            conn.third_party_shortcut_mode = Some(mode.to_string());
                         }
                     }
                 }
@@ -1042,9 +1059,14 @@ impl BleManager {
             }
         }
 
-        // Emit UI event to show recording state
+        // Emit listening-started without overlay (match WiFi path behavior)
         if let Some(ref handle) = app_handle {
-            let _ = handle.emit("recording-state-changed", serde_json::json!({"recording": true, "source": "ble"}));
+            let session_id = format!("ble-{}", chrono::Utc::now().timestamp_millis());
+            let event = crate::events::ListeningStartedEvent {
+                session_id,
+                device_name: None,
+            };
+            let _ = handle.emit("listening-started", &event);
         }
     }
 
@@ -1062,8 +1084,17 @@ impl BleManager {
             let mut conns_guard = conns.write().await;
             if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
                 if let Some(ref keys) = conn.third_party_shortcut_keys.take() {
-                    info!("[BLE] Releasing third-party shortcut keys");
-                    crate::injection::shortcut_key_up(keys);
+                    let mode = conn.third_party_shortcut_mode.as_deref();
+                    if mode == Some("toggle") {
+                        // Toggle mode: tap shortcut again to stop recording
+                        crate::injection::shortcut_key_down(keys);
+                        crate::injection::shortcut_key_up(keys);
+                        info!("[BLE] Toggle mode: shortcut tapped again to stop {:?}", keys);
+                    } else {
+                        // Hold mode: release keys
+                        crate::injection::shortcut_key_up(keys);
+                        info!("[BLE] Releasing third-party shortcut keys {:?}", keys);
+                    }
                 }
                 conn.third_party_shortcut_mode = None;
             }
