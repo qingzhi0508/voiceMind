@@ -6,5 +6,9 @@
   <string>VoiceMind uses speech recognition to turn audio sent from your phone into text.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>VoiceMind may access microphone audio for local speech recognition and virtual microphone workflows.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>VoiceMind uses Bluetooth to connect to your phone as a wireless microphone for speech recognition.</string>
+  <key>NSBluetoothPeripheralUsageDescription</key>
+  <string>VoiceMind uses Bluetooth to connect to your phone as a wireless microphone for speech recognition.</string>
 </dict>
 </plist>
