@@ -664,8 +664,9 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       if (state.listening) dot.classList.add("listening");
       else if (state.connected) dot.classList.add("connected");
       document.getElementById("side-title").textContent = connLabel();
+      const transportTag = state.transport === "ble" ? ` · ${t("status.ble")}` : "";
       document.getElementById("side-detail").textContent = state.deviceName
-        ? `${state.deviceName} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
+        ? `${state.deviceName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
         : t("status.waitingIPhone");
 
       const connBadge = document.getElementById("home-badge-conn");
@@ -929,6 +930,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.connected = next;
         state.deviceName = nextName;
         state.deviceId = s && s.device_id ? s.device_id : null;
+        state.transport = (s && s.transport) || null;
         if (changed) {
           addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
           if (next) refreshPairing();
@@ -1919,6 +1921,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.connected = next;
         state.deviceName = nextName;
         state.deviceId = p.device_id || p.deviceId || null;
+        // WiFi priority: don't downgrade to BLE if WiFi is already active
+        if (next && state.transport === "wifi" && p.transport === "ble") {
+          // Keep current WiFi transport
+        } else {
+          state.transport = p.transport || (next ? "wifi" : null);
+        }
         if (!next) state.listening = false;
         if (changed) addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
         renderStatus();
