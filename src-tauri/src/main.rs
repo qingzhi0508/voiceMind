@@ -23,7 +23,6 @@ mod virtual_mic;
 #[cfg(target_os = "macos")]
 mod shm_ring;
 
-#[cfg(target_os = "macos")]
 mod ble;
 
 use std::sync::Arc;
@@ -54,7 +53,6 @@ pub struct AppState {
         Arc<Mutex<std::collections::VecDeque<crate::commands::InboundDataRecord>>>,
     pub qwen3_onnx_engine: Arc<std::sync::Mutex<Option<qwen3_onnx::engine::Qwen3AsrEngine>>>,
     pub onnx_loading: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(target_os = "macos")]
     pub ble_manager: Arc<ble::BleManager>,
 }
 
@@ -217,7 +215,6 @@ fn main() {
                 inbound_data_records: Arc::new(Mutex::new(std::collections::VecDeque::new())),
                 qwen3_onnx_engine: Arc::new(std::sync::Mutex::new(None)),
                 onnx_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                #[cfg(target_os = "macos")]
                 ble_manager: Arc::new(ble::BleManager::new()),
             };
 
@@ -250,6 +247,12 @@ fn main() {
             let onnx_loading = app.state::<AppState>().onnx_loading.clone();
             let app_handle = app.handle().clone();
             let server_port = init_settings.server_port;
+            let auto_start_ble = init_settings.ble_active;
+            let ble_mgr = app.state::<AppState>().ble_manager.clone();
+            let ble_pairing_mgr = app.state::<AppState>().pairing_manager.clone();
+            let ble_conn_mgr = app.state::<AppState>().connection_manager.clone();
+            let ble_settings_store = app.state::<AppState>().settings_store.clone();
+            let ble_app_handle = app.handle().clone();
 
             tauri::async_runtime::spawn(async move {
                 // Set app handle first
@@ -284,6 +287,17 @@ fn main() {
                     }
                     Err(e) => {
                         error!("Failed to start WebSocket server: {}", e);
+                    }
+                }
+
+                if auto_start_ble {
+                    ble_mgr.set_app_handle(ble_app_handle);
+                    ble_mgr.set_pairing_manager(ble_pairing_mgr);
+                    ble_mgr.set_connection_manager(ble_conn_mgr);
+                    ble_mgr.set_settings_store(ble_settings_store);
+                    match ble_mgr.start().await {
+                        Ok(_) => info!("BLE auto-started from saved setting"),
+                        Err(e) => error!("Failed to auto-start BLE: {}", e),
                     }
                 }
             });
@@ -496,11 +510,8 @@ fn main() {
             commands::get_third_party_settings,
             commands::check_third_party_virtual_audio_driver,
             commands::save_third_party_settings,
-            #[cfg(target_os = "macos")]
             commands::ble_start,
-            #[cfg(target_os = "macos")]
             commands::ble_stop,
-            #[cfg(target_os = "macos")]
             commands::ble_status,
             #[cfg(windows)]
             shortcut_recorder::start_shortcut_recording,

@@ -190,7 +190,7 @@ impl BleManager {
             let guard = self.task_handle.lock().await;
             if let Some(ref handle) = *guard {
                 if !handle.is_finished() {
-                    return Err("BLE already running".to_string());
+                    return Ok(());
                 }
             }
         }
@@ -207,8 +207,8 @@ impl BleManager {
             .ok()
             .and_then(|g| g.clone());
 
-        // Take pairing manager (move into the event loop)
-        let pairing_mgr = self.pairing_manager.lock().ok().and_then(|mut g| g.take());
+        // Clone pairing manager so BLE can be stopped/restarted without losing dependencies.
+        let pairing_mgr = self.pairing_manager.lock().ok().and_then(|g| g.clone());
 
         // Clone the connection manager reference for the event loop
         let conn_mgr = self.connection_manager.lock().ok().and_then(|g| g.clone());
@@ -337,6 +337,7 @@ impl BleManager {
         let mut opus_decoder = OpusDecoder::new().ok();
         let mut ctrl_reassembler = framing::ControlReassembler::new();
         let mut audio_session_active = false;
+        let mut audio_session_id: Option<String> = None;
         let mut connected_client: Option<String> = None;
 
         // BLE-paired device state
@@ -418,9 +419,14 @@ impl BleManager {
                                 if let (Some(ref cm), Some(ref dev_id)) = (&conn_mgr, paired_device_id.as_ref()) {
                                     let ble_conn_id = format!("ble-{}", dev_id);
                                     let cm_guard = cm.lock().await;
+                                    if let Some(session_id) = audio_session_id.take() {
+                                        let _ = cm_guard.process_ble_audio_end(&ble_conn_id, session_id).await;
+                                    }
                                     cm_guard.remove_ble_connection(&ble_conn_id).await;
                                     info!("[BLE] Removed BLE pseudo-connection on disconnect");
                                 }
+                                audio_session_active = false;
+                                audio_session_id = None;
                                 // Emit connection-changed to frontend so main status updates
                                 Self::emit_to(
                                     &app_handle,
@@ -473,11 +479,10 @@ impl BleManager {
                                 Self::handle_audio_write(
                                     &mut opus_decoder,
                                     &mut audio_session_active,
+                                    &mut audio_session_id,
                                     &value,
                                     &conn_mgr,
                                     &paired_device_id,
-                                    &settings_store,
-                                    &app_handle,
                                 ).await;
                             } else {
                                 warn!(
@@ -560,7 +565,7 @@ impl BleManager {
                             // If this ping has an HMAC from a known device, auto-resume session
                             if !*ble_conn_created && env.hmac.is_some() && !env.device_id.is_empty() {
                                 if let Some(ref pm) = pairing_manager {
-                                    if let Ok(mut pm_guard) = pm.try_lock() {
+                                    let mut pm_guard = pm.lock().await;
                                         if pm_guard.is_device_paired(&env.device_id) {
                                             if let Some(stored_key) = pm_guard.get_device_secret(&env.device_id) {
                                                 // Verify HMAC to prove the iPhone knows the shared secret
@@ -621,7 +626,6 @@ impl BleManager {
                                         } else {
                                             info!("[BLE] Device {} not in paired devices list", env.device_id);
                                         }
-                                    }
                                 }
                             }
 
@@ -860,29 +864,69 @@ impl BleManager {
     }
 
     /// Handle a write to VM_AUDIO (compressed audio stream).
-    /// Decodes audio and feeds it to both virtual mic and the ASR pipeline
-    /// via the BLE pseudo-connection's audio buffer.
-    /// Also triggers third-party ASR setup (shortcut key press, virtual mic) on session start.
+    /// Decodes audio and routes PCM through the same ASR lifecycle as TCP audio.
     async fn handle_audio_write(
         opus_decoder: &mut Option<OpusDecoder>,
         audio_session_active: &mut bool,
+        audio_session_id: &mut Option<String>,
         data: &[u8],
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
         paired_device_id: &Option<String>,
-        settings_store: &Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>,
-        app_handle: &Option<tauri::AppHandle>,
     ) {
         match framing::parse_audio_frame(data) {
             Ok(frame) => {
-                if frame.is_start && !*audio_session_active {
+                let ble_conn_id = paired_device_id
+                    .as_ref()
+                    .map(|dev_id| format!("ble-{}", dev_id));
+                let pcm_sample_rate = if frame.is_opus {
+                    opus_dec::OPUS_SAMPLE_RATE
+                } else {
+                    frame.sample_rate as u32
+                };
+                let pcm_channels = if frame.is_opus {
+                    1
+                } else {
+                    frame.channels.max(1) as u32
+                };
+
+                if frame.is_start && *audio_session_active {
+                    if let (Some(ref cm), Some(ref conn_id), Some(old_session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.take())
+                    {
+                        let cm_guard = cm.lock().await;
+                        let _ = cm_guard.process_ble_audio_end(conn_id, old_session_id).await;
+                        info!("[BLE] Closed stale audio session before starting a new one");
+                    }
+                    *audio_session_active = false;
+                }
+
+                if frame.is_start || !*audio_session_active {
                     *audio_session_active = true;
+                    let session_id = format!("ble-{}", Uuid::new_v4());
+                    *audio_session_id = Some(session_id.clone());
                     info!(
-                        "[BLE] Audio session started: seq={}, rate={}Hz, ch={}, opus={}",
-                        frame.seq, frame.sample_rate, frame.channels, frame.is_opus
+                        "[BLE] Audio session started: seq={}, frame_rate={}Hz, frame_ch={}, pcm_rate={}Hz, pcm_ch={}, opus={}",
+                        frame.seq,
+                        frame.sample_rate,
+                        frame.channels,
+                        pcm_sample_rate,
+                        pcm_channels,
+                        frame.is_opus
                     );
 
-                    // Trigger third-party ASR setup on audio session start
-                    Self::setup_third_party_asr(conn_mgr, settings_store, app_handle, paired_device_id).await;
+                    if let (Some(ref cm), Some(ref conn_id)) = (conn_mgr, ble_conn_id.as_ref()) {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_start(
+                            conn_id,
+                            session_id,
+                            pcm_sample_rate,
+                            pcm_channels,
+                        ).await {
+                            warn!("[BLE] Failed to start ASR pipeline for VM_AUDIO: {}", e);
+                        }
+                    } else {
+                        warn!("[BLE] Dropping VM_AUDIO start - no ConnectionManager or paired device");
+                    }
                 }
 
                 let pcm = if frame.is_opus {
@@ -904,56 +948,20 @@ impl BleManager {
                 };
 
                 if let Some(ref pcm_data) = pcm {
-                    // Push to virtual microphone — resample to 48kHz mono (same as WiFi path)
-                    let converted = crate::network::convert_pcm16_to_virtual_mic_format(
-                        pcm_data, frame.sample_rate as u32, frame.channels as u32,
-                    );
-                    if !converted.is_empty() {
-                        crate::network::push_to_virtual_mic(&converted);
-                    }
-
-                    // Feed directly into BLE pseudo-connection's audio buffer
-                    // This bypasses the JSON envelope overhead for audio data
-                    if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
-                        let ble_conn_id = format!("ble-{}", dev_id);
-                        let conns = {
-                            let cm_guard = cm.lock().await;
-                            cm_guard.connections()
-                        };
-                        let mut conns_guard = conns.write().await;
-                        if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
-                            conn.audio_buffer.extend_from_slice(pcm_data);
-                            conn.last_audio_activity = Some(std::time::Instant::now());
-
-                            // Feed to cloud ASR if active
-                            let cloud_session = conn.streaming_cloud_asr.as_ref().map(|s| s.session.clone());
-                            if let Some(ref session) = cloud_session {
-                                let mut session_guard = session.lock().await;
-                                let _ = session_guard.send_audio(pcm_data).await;
-                            }
-
-                            // Feed to VAD if active (Qwen3 segmented recognition)
-                            if let Some(ref mut vad_state) = conn.qwen3_vad {
-                                let _events = vad_state.vad.feed(pcm_data);
-                                vad_state.current_chunk.extend_from_slice(pcm_data);
-                            }
-
-                            // Feed to ONNX buffer if active
-                            if let Some(ref onnx_state) = conn.qwen3_onnx_state {
-                                let f32_samples: Vec<f32> = pcm_data
-                                    .chunks(2)
-                                    .filter_map(|c| {
-                                        if c.len() == 2 {
-                                            Some(i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect();
-                                if let Ok(mut buf) = onnx_state.audio_buffer.try_lock() {
-                                    buf.extend(f32_samples);
-                                }
-                            }
+                    if pcm_data.is_empty() {
+                        // Start/end marker frames may legitimately carry no audio payload.
+                    } else
+                    if let (Some(ref cm), Some(ref conn_id), Some(ref session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.as_ref())
+                    {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_data(
+                            conn_id,
+                            session_id.to_string(),
+                            pcm_data.clone(),
+                            frame.seq as u32,
+                        ).await {
+                            warn!("[BLE] Failed to feed VM_AUDIO frame to ASR pipeline: {}", e);
                         }
                     }
                 }
@@ -962,8 +970,17 @@ impl BleManager {
                     *audio_session_active = false;
                     info!("[BLE] Audio session ended: seq={}", frame.seq);
 
-                    // Release third-party ASR shortcut on session end
-                    Self::teardown_third_party_asr(conn_mgr, paired_device_id).await;
+                    if let (Some(ref cm), Some(ref conn_id), Some(session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.take())
+                    {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_end(
+                            conn_id,
+                            session_id,
+                        ).await {
+                            warn!("[BLE] Failed to end ASR pipeline for VM_AUDIO: {}", e);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -972,141 +989,4 @@ impl BleManager {
         }
     }
 
-    /// On BLE audio session start, check if third-party ASR is configured
-    /// and trigger the shortcut key + virtual mic setup.
-    /// Mirrors the third-party setup in network.rs handle_audio_start.
-    async fn setup_third_party_asr(
-        conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
-        settings_store: &Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>,
-        app_handle: &Option<tauri::AppHandle>,
-        paired_device_id: &Option<String>,
-    ) {
-        // Read ASR engine setting (use lock().await, not try_lock())
-        let asr_engine = if let Some(ref store) = settings_store {
-            let guard = store.lock().await;
-            guard.get().asr_engine.clone()
-        } else {
-            return;
-        };
-
-        if asr_engine != "third_party" {
-            return;
-        }
-
-        info!("[BLE] Third-party ASR detected, setting up shortcut + virtual mic");
-
-        // Read third-party settings (hold lock briefly)
-        let tp = if let Some(ref store) = settings_store {
-            let guard = store.lock().await;
-            guard.get().third_party_asr.clone()
-        } else {
-            warn!("[BLE] No settings store");
-            return;
-        };
-
-        // Start virtual mic if configured
-        if tp.use_virtual_mic {
-            let (active, _) = crate::network::get_virtual_mic_info();
-            if !active {
-                info!("[BLE] Starting virtual mic for third-party ASR");
-                match crate::virtual_mic::VirtualMicHandle::start("CABLE") {
-                    Ok(queue) => {
-                        crate::network::set_global_virtual_mic(queue);
-                        info!("[BLE] Virtual mic started");
-                    }
-                    Err(e) => warn!("[BLE] Failed to start virtual mic: {}", e),
-                }
-            }
-        }
-
-        // Pre-delay (match WiFi path behavior)
-        let delay = tp.pre_delay_ms;
-        if delay > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-        }
-
-        // Determine shortcut mode
-        let mode = if tp.shortcut_mode.eq_ignore_ascii_case("toggle") {
-            "toggle"
-        } else {
-            "hold"
-        };
-
-        // Press shortcut key to trigger third-party app
-        if !tp.shortcut.is_empty() {
-            let keys = crate::injection::parse_shortcut(&tp.shortcut);
-            match keys {
-                Ok(ref vk_codes) if !vk_codes.is_empty() => {
-                    info!("[BLE] Pressing third-party shortcut: {} keys, mode={}", vk_codes.len(), mode);
-                    crate::injection::shortcut_key_down(vk_codes);
-
-                    if mode == "toggle" {
-                        crate::injection::shortcut_key_up(vk_codes);
-                        info!("[BLE] Toggle mode: shortcut tap released {:?}", vk_codes);
-                    }
-
-                    // Store shortcut keys in BLE pseudo-connection for later release
-                    if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
-                        let ble_conn_id = format!("ble-{}", dev_id);
-                        let conns = {
-                            let cm_guard = cm.lock().await;
-                            cm_guard.connections()
-                        };
-                        let mut conns_guard = conns.write().await;
-                        if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
-                            conn.third_party_shortcut_keys = Some(vk_codes.clone());
-                            conn.third_party_shortcut_mode = Some(mode.to_string());
-                        }
-                    }
-                }
-                Ok(_) => warn!("[BLE] Shortcut parsed to empty key list"),
-                Err(e) => warn!("[BLE] Failed to parse shortcut '{}': {}", tp.shortcut, e),
-            }
-        }
-
-        // Emit listening-started without overlay (match WiFi third-party behavior)
-        if let Some(ref handle) = app_handle {
-            let _ = handle.emit("listening-started", crate::events::ListeningStartedEvent {
-                session_id: format!("ble-{}", chrono::Utc::now().timestamp_millis()),
-                device_name: None,
-            });
-            // Hide overlay for third-party ASR (same as WiFi path)
-            let _ = handle.emit("overlay-state", crate::events::OverlayStateEvent {
-                mode: String::new(),
-                title: String::new(),
-                text: String::new(),
-            });
-        }
-    }
-
-    /// On BLE audio session end, release third-party shortcut keys.
-    async fn teardown_third_party_asr(
-        conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
-        paired_device_id: &Option<String>,
-    ) {
-        if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
-            let ble_conn_id = format!("ble-{}", dev_id);
-            let conns = {
-                let cm_guard = cm.lock().await;
-                cm_guard.connections()
-            };
-            let mut conns_guard = conns.write().await;
-            if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
-                if let Some(ref keys) = conn.third_party_shortcut_keys.take() {
-                    let mode = conn.third_party_shortcut_mode.as_deref();
-                    if mode == Some("toggle") {
-                        // Toggle mode: tap shortcut again to stop recording
-                        crate::injection::shortcut_key_down(keys);
-                        crate::injection::shortcut_key_up(keys);
-                        info!("[BLE] Toggle mode: shortcut tapped again to stop {:?}", keys);
-                    } else {
-                        // Hold mode: release keys
-                        crate::injection::shortcut_key_up(keys);
-                        info!("[BLE] Releasing third-party shortcut keys {:?}", keys);
-                    }
-                }
-                conn.third_party_shortcut_mode = None;
-            }
-        }
-    }
 }
