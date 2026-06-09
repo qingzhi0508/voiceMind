@@ -42,7 +42,6 @@
       <div class="nav-group">
         <div class="nav secondary">
           <button class="nav-item" data-page="settings"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></span><span>设置</span></button>
-          <button class="nav-item" data-page="data"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></svg></span><span>日志</span></button>
           <button class="nav-item" data-page="about"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 1 1 4.8 2.4c-.9.6-1.4 1.1-1.4 2.1"/><path d="M12 17h.01"/></svg></span><span>关于</span></button>
         </div>
       </div>
@@ -175,26 +174,6 @@
         </section>
 
         <!-- DATA -->
-        <section id="data" class="page">
-          <div class="head"><div><h2>&#x6570;&#x636e;</h2><p>&#x8fde;&#x63a5;&#x3001;&#x914d;&#x5bf9;&#x548c;&#x8bc6;&#x522b;&#x4e8b;&#x4ef6;&#x65e5;&#x5fd7;</p></div></div>
-          <div class="search-row">
-            <div class="seg-picker" id="data-filter">
-              <button class="seg active" data-filter="all">&#x5168;&#x90e8;</button>
-              <button class="seg" data-filter="voice">&#x8bed;&#x97f3;</button>
-              <button class="seg" data-filter="pairing">&#x914d;&#x5bf9;</button>
-            </div>
-            <input id="data-search" type="text" class="search-input" placeholder="&#x641c;&#x7d22;...">
-            <button id="clear-activity" class="btn secondary" type="button">&#x6e05;&#x7a7a;</button>
-          </div>
-          <div class="summary-row">
-            <span class="summary-badge" id="data-total">&#x603b;&#x8ba1;: 0</span>
-            <span class="summary-badge green" id="data-voice">&#x8bed;&#x97f3;: 0</span>
-            <span class="summary-badge blue" id="data-pairing">&#x914d;&#x5bf9;: 0</span>
-            <span class="summary-badge red" id="data-errors">&#x9519;&#x8bef;: 0</span>
-          </div>
-          <div id="activity-list" class="list"></div>
-        </section>
-
         <!-- SPEECH -->
         <section id="speech" class="page">
           <div class="speech-main" id="speech-main">
@@ -480,8 +459,27 @@
               <button class="btn primary" type="button" id="btn-check-update">&#x68c0;&#x67e5;&#x66f4;&#x65b0;</button>
               <button class="btn secondary" type="button" id="btn-open-releases">&#x6253;&#x5f00; Releases</button>
               <button class="btn secondary" type="button" id="btn-user-guide">&#x4f7f;&#x7528;&#x6307;&#x5357;</button>
+              <button class="btn secondary" type="button" id="btn-toggle-log">&#x67e5;&#x770b;&#x65e5;&#x5fd7;</button>
             </div>
             <div id="update-result" class="update-result" hidden></div>
+          </div>
+          <div id="log-panel" class="log-panel" hidden>
+            <div class="search-row">
+              <div class="seg-picker" id="data-filter">
+                <button class="seg active" data-filter="all">&#x5168;&#x90e8;</button>
+                <button class="seg" data-filter="voice">&#x8bed;&#x97f3;</button>
+                <button class="seg" data-filter="pairing">&#x914d;&#x5bf9;</button>
+              </div>
+              <input id="data-search" type="text" class="search-input" placeholder="&#x641c;&#x7d22;...">
+              <button id="clear-activity" class="btn secondary" type="button">&#x6e05;&#x7a7a;</button>
+            </div>
+            <div class="summary-row">
+              <span class="summary-badge" id="data-total">&#x603b;&#x8ba1;: 0</span>
+              <span class="summary-badge green" id="data-voice">&#x8bed;&#x97f3;: 0</span>
+              <span class="summary-badge blue" id="data-pairing">&#x914d;&#x5bf9;: 0</span>
+              <span class="summary-badge red" id="data-errors">&#x9519;&#x8bef;: 0</span>
+            </div>
+            <div id="activity-list" class="list"></div>
           </div>
         </section>
 
