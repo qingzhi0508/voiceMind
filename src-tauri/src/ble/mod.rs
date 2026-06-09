@@ -904,8 +904,13 @@ impl BleManager {
                 };
 
                 if let Some(ref pcm_data) = pcm {
-                    // Push to virtual microphone
-                    crate::network::push_to_virtual_mic(pcm_data);
+                    // Push to virtual microphone — resample to 48kHz mono (same as WiFi path)
+                    let converted = crate::network::convert_pcm16_to_virtual_mic_format(
+                        pcm_data, frame.sample_rate as u32, frame.channels as u32,
+                    );
+                    if !converted.is_empty() {
+                        crate::network::push_to_virtual_mic(&converted);
+                    }
 
                     // Feed directly into BLE pseudo-connection's audio buffer
                     // This bypasses the JSON envelope overhead for audio data
@@ -1059,14 +1064,18 @@ impl BleManager {
             }
         }
 
-        // Emit listening-started without overlay (match WiFi path behavior)
+        // Emit listening-started without overlay (match WiFi third-party behavior)
         if let Some(ref handle) = app_handle {
-            let session_id = format!("ble-{}", chrono::Utc::now().timestamp_millis());
-            let event = crate::events::ListeningStartedEvent {
-                session_id,
+            let _ = handle.emit("listening-started", crate::events::ListeningStartedEvent {
+                session_id: format!("ble-{}", chrono::Utc::now().timestamp_millis()),
                 device_name: None,
-            };
-            let _ = handle.emit("listening-started", &event);
+            });
+            // Hide overlay for third-party ASR (same as WiFi path)
+            let _ = handle.emit("overlay-state", crate::events::OverlayStateEvent {
+                mode: String::new(),
+                title: String::new(),
+                text: String::new(),
+            });
         }
     }
 
