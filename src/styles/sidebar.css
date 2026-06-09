@@ -4,7 +4,7 @@
 
 /* Brand — text label above nav */
 .brand {
-  display: flex;
+  display: none;
   align-items: center;
   padding: 4px 12px 10px 20px;
 }

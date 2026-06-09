@@ -416,6 +416,15 @@ fn main() {
                     Ok(_) => info!("Main window title set successfully"),
                     Err(e) => error!("Failed to set title: {}", e),
                 }
+                #[cfg(windows)]
+                {
+                    if let Err(e) = window.set_decorations(false) {
+                        error!("Failed to disable main window decorations: {}", e);
+                    }
+                    if let Err(e) = window.set_shadow(true) {
+                        error!("Failed to enable main window shadow: {}", e);
+                    }
+                }
                 info!("Attempting to set size...");
                 match window.set_size(tauri::Size::Logical(tauri::LogicalSize {
                     width: 1100.0,

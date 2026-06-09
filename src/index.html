@@ -8,6 +8,21 @@
     <link rel="stylesheet" href="./styles/app.css">
 </head>
 <body>
+  <div class="window-frame">
+    <div class="traffic-lights" aria-label="Window controls">
+      <button class="traffic-light traffic-close" id="window-close" type="button" aria-label="关闭"></button>
+      <button class="traffic-light traffic-minimize" id="window-minimize" type="button" aria-label="最小化"></button>
+      <button class="traffic-light traffic-zoom" id="window-toggle-maximize" type="button" aria-label="最大化"></button>
+    </div>
+  </div>
+  <div class="resize-handle resize-n" data-resize-direction="North"></div>
+  <div class="resize-handle resize-e" data-resize-direction="East"></div>
+  <div class="resize-handle resize-s" data-resize-direction="South"></div>
+  <div class="resize-handle resize-w" data-resize-direction="West"></div>
+  <div class="resize-handle resize-ne" data-resize-direction="NorthEast"></div>
+  <div class="resize-handle resize-nw" data-resize-direction="NorthWest"></div>
+  <div class="resize-handle resize-se" data-resize-direction="SouthEast"></div>
+  <div class="resize-handle resize-sw" data-resize-direction="SouthWest"></div>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">

@@ -90,7 +90,7 @@ enum BleCmd {
 
 /// Thread-safe BLE manager that owns the peripheral lifecycle.
 pub struct BleManager {
-    state: std::sync::Mutex<BleState>,
+    state: Arc<std::sync::Mutex<BleState>>,
     cmd_tx: std::sync::Mutex<Option<mpsc::Sender<BleCmd>>>,
     task_handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     app_handle: std::sync::Mutex<Option<tauri::AppHandle>>,
@@ -111,7 +111,7 @@ unsafe impl Sync for BleManager {}
 impl BleManager {
     pub fn new() -> Self {
         Self {
-            state: std::sync::Mutex::new(BleState::Uninitialized),
+            state: Arc::new(std::sync::Mutex::new(BleState::Uninitialized)),
             cmd_tx: std::sync::Mutex::new(None),
             task_handle: tokio::sync::Mutex::new(None),
             app_handle: std::sync::Mutex::new(None),
@@ -215,6 +215,7 @@ impl BleManager {
 
         // Clone the settings store for the event loop (third-party ASR setup)
         let settings_store = self.settings_store.lock().ok().and_then(|g| g.clone());
+        let state_store = self.state.clone();
 
         // Create outgoing channel — BLE event loop reads, ConnectionManager writes
         let (outgoing_tx, outgoing_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -227,6 +228,7 @@ impl BleManager {
 
         let handle = tokio::spawn(async move {
             if let Err(e) = Self::run_event_loop(
+                state_store,
                 app_handle,
                 cmd_rx,
                 pairing_mgr,
@@ -273,6 +275,7 @@ impl BleManager {
     /// Main event loop: creates peripheral, adds service, advertises, handles events.
     /// Runs entirely in a spawned task with owned resources.
     async fn run_event_loop(
+        state_store: Arc<std::sync::Mutex<BleState>>,
         app_handle: Option<tauri::AppHandle>,
         mut cmd_rx: mpsc::Receiver<BleCmd>,
         pairing_manager: Option<Arc<tokio::sync::Mutex<crate::pairing::PairingManager>>>,
@@ -309,12 +312,12 @@ impl BleManager {
         }
 
         if !powered {
-            Self::emit_to(&app_handle, "ble-state-changed", &BleStatusPayload::from(&BleState::Unavailable));
+            Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
             return Err("Bluetooth is not available or powered off".to_string());
         }
 
         info!("[BLE] Bluetooth powered on");
-        Self::emit_to(&app_handle, "ble-state-changed", &BleStatusPayload::from(&BleState::Advertising));
+        Self::update_ble_state(&state_store, &app_handle, BleState::Advertising);
 
         // Add VoiceMind GATT service
         let service = gatt::build_vm_service();
@@ -391,7 +394,7 @@ impl BleManager {
                         Some(PeripheralEvent::StateUpdate { is_powered }) => {
                             info!("[BLE] State update: powered={}", is_powered);
                             if !is_powered {
-                                Self::emit_to(&app_handle, "ble-state-changed", &BleStatusPayload::from(&BleState::Unavailable));
+                                Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
                             }
                         }
 
@@ -404,16 +407,26 @@ impl BleManager {
                             );
                             if subscribed {
                                 connected_client = Some(request.client.clone());
+                                Self::update_ble_state(
+                                    &state_store,
+                                    &app_handle,
+                                    BleState::Connected {
+                                        device_name: request.client.clone(),
+                                    },
+                                );
                                 Self::emit_to(
                                     &app_handle,
-                                    "ble-state-changed",
-                                    &BleStatusPayload::from(&BleState::Connected {
-                                        device_name: request.client,
-                                    }),
+                                    "connection-changed",
+                                    &ConnectionChangedEvent {
+                                        connected: true,
+                                        device_name: Some(request.client),
+                                        device_id: None,
+                                        transport: Some("ble".into()),
+                                    },
                                 );
                             } else {
                                 connected_client = None;
-                                Self::emit_to(&app_handle, "ble-state-changed", &BleStatusPayload::from(&BleState::Advertising));
+                                Self::update_ble_state(&state_store, &app_handle, BleState::Advertising);
 
                                 // Clean up BLE pseudo-connection in ConnectionManager
                                 if let (Some(ref cm), Some(ref dev_id)) = (&conn_mgr, paired_device_id.as_ref()) {
@@ -501,7 +514,7 @@ impl BleManager {
             }
         }
 
-        Self::emit_to(&app_handle, "ble-state-changed", &BleStatusPayload::from(&BleState::Uninitialized));
+        Self::update_ble_state(&state_store, &app_handle, BleState::Uninitialized);
         Ok(())
     }
 
@@ -515,6 +528,29 @@ impl BleManager {
             if let Err(e) = handle.emit(event_name, &payload) {
                 error!("[BLE] Failed to emit {}: {}", event_name, e);
             }
+        }
+    }
+
+    fn update_ble_state(
+        state_store: &Arc<std::sync::Mutex<BleState>>,
+        app_handle: &Option<tauri::AppHandle>,
+        new_state: BleState,
+    ) {
+        let changed = if let Ok(mut guard) = state_store.lock() {
+            let prev = guard.clone();
+            *guard = new_state.clone();
+            if prev != new_state {
+                info!("[BLE] State: {:?} -> {:?}", prev, new_state);
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+
+        if changed {
+            Self::emit_to(app_handle, "ble-state-changed", &BleStatusPayload::from(&new_state));
         }
     }
 

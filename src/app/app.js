@@ -8,6 +8,7 @@ import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
 import { check as checkForAppUpdate } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 console.log("[VM] Starting app, isTauri:", state.isTauri);
 console.log("[VM] Nav items found:", document.querySelectorAll(".nav-item").length);
@@ -16,6 +17,48 @@ if (!state.isTauri) banner.style.display = "block";
 
 try { applyTheme(localStorage.getItem("voicemind_theme") || "light"); console.log("[VM] applyTheme OK"); }
 catch(e) { console.error("[VM] applyTheme error:", e); }
+
+function initWindowFrame() {
+  const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  const isWindows = /Win/i.test(platform);
+  document.body.classList.toggle("platform-windows", isWindows);
+
+  if (!isWindows || !state.isTauri) return;
+
+  const appWindow = getCurrentWindow();
+  const windowFrame = document.querySelector(".window-frame");
+  windowFrame?.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.target.closest(".traffic-lights")) return;
+    appWindow.startDragging().catch(error => console.warn("window drag failed:", error));
+  });
+  windowFrame?.addEventListener("dblclick", event => {
+    if (event.target.closest(".traffic-lights")) return;
+    appWindow.toggleMaximize().catch(error => console.warn("window maximize failed:", error));
+  });
+
+  document.getElementById("window-minimize")?.addEventListener("click", () => {
+    appWindow.minimize().catch(error => console.warn("window minimize failed:", error));
+  });
+  document.getElementById("window-toggle-maximize")?.addEventListener("click", () => {
+    appWindow.toggleMaximize().catch(error => console.warn("window maximize failed:", error));
+  });
+  document.getElementById("window-close")?.addEventListener("click", () => {
+    appWindow.close().catch(error => console.warn("window close failed:", error));
+  });
+
+  document.querySelectorAll("[data-resize-direction]").forEach(handle => {
+    handle.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      const direction = handle.dataset.resizeDirection;
+      appWindow.startResizeDragging(direction).catch(error => {
+        console.warn("window resize drag failed:", error);
+      });
+    });
+  });
+}
+
+try { initWindowFrame(); console.log("[VM] initWindowFrame OK"); }
+catch(e) { console.error("[VM] initWindowFrame error:", e); }
 
 try { initSpeechAsrLayout(); console.log("[VM] initSpeechAsrLayout OK"); }
 catch(e) { console.error("[VM] initSpeechAsrLayout error:", e); }
