@@ -2400,12 +2400,27 @@ pub async fn ble_start(state: State<'_, AppState>, app: tauri::AppHandle) -> Res
     let settings_store = state.settings_store.clone();
     mgr.set_settings_store(settings_store);
 
+    // Persist BLE active state so it auto-starts on next launch
+    {
+        let mut store = state.settings_store.lock().await;
+        let _ = store.set_ble_active(true);
+        let _ = store.save();
+    }
+
     mgr.start().await
 }
 
 #[tauri::command]
 pub async fn ble_stop(state: State<'_, AppState>) -> Result<(), String> {
     let mgr = state.ble_manager.clone();
+
+    // Persist BLE inactive state
+    {
+        let mut store = state.settings_store.lock().await;
+        let _ = store.set_ble_active(false);
+        let _ = store.save();
+    }
+
     mgr.stop().await
 }
 

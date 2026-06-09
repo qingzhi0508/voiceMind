@@ -54,6 +54,8 @@ pub struct Settings {
     #[serde(default)]
     pub third_party_asr: ThirdPartyAsrSettings,
     #[serde(default)]
+    pub ble_active: bool,
+    #[serde(default)]
     pub data_dir: Option<String>,
 }
 
@@ -177,6 +179,7 @@ impl Default for Settings {
             onboarding_completed: false,
             virtual_mic: VirtualMicSettings::default(),
             third_party_asr: ThirdPartyAsrSettings::default(),
+            ble_active: false,
             data_dir: None,
         }
     }
@@ -264,6 +267,11 @@ impl SettingsStore {
 
     pub fn set_hotkey(&mut self, hotkey: String) -> Result<(), String> {
         self.settings.hotkey = hotkey;
+        self.save()
+    }
+
+    pub fn set_ble_active(&mut self, active: bool) -> Result<(), String> {
+        self.settings.ble_active = active;
         self.save()
     }
 

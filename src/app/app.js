@@ -2226,10 +2226,19 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       try { await bindEvents(); console.log("init: event listeners registered"); }
       catch (e) { console.warn("init: event listeners failed, polling only:", e); }
 
-      // Load initial BLE status (macOS only)
+      // Load initial BLE status and auto-start if it was active last session
       try {
         const bleStatus = await invoke("ble_status");
         renderBleState(bleStatus);
+        // Auto-start BLE if it was active when the app was last closed
+        if (bleStatus.state === "uninitialized" && state.settings && state.settings.ble_active) {
+          console.log("init: auto-starting BLE (was active last session)");
+          try {
+            await invoke("ble_start");
+            const newStatus = await invoke("ble_status");
+            renderBleState(newStatus);
+          } catch (e) { console.warn("init: BLE auto-start failed:", e); }
+        }
       } catch (e) { /* BLE not available on this platform */ }
     }
     init();
