@@ -598,70 +598,108 @@ impl BleManager {
                         "ping" => {
                             info!("[BLE] Ping received from device: {}", env.device_id);
 
-                            // If this ping has an HMAC from a known device, auto-resume session
+                            // If this ping has an HMAC from a known device, auto-resume session.
+                            // BLE must do the same rehydration as WiFi; otherwise CoreBluetooth can
+                            // show "connected" while audio is dropped because no ASR pseudo-connection exists.
                             if !*ble_conn_created && env.hmac.is_some() && !env.device_id.is_empty() {
                                 if let Some(ref pm) = pairing_manager {
-                                    let mut pm_guard = pm.lock().await;
-                                        if pm_guard.is_device_paired(&env.device_id) {
-                                            if let Some(stored_key) = pm_guard.get_device_secret(&env.device_id) {
-                                                // Verify HMAC to prove the iPhone knows the shared secret
-                                                let hmac_valid = env.hmac.as_ref().map_or(false, |h| {
-                                                    crate::network::verify_hmac_for_envelope(
-                                                        &env.type_, &env.payload, env.timestamp, &env.device_id, &stored_key, h,
-                                                    )
-                                                });
+                                    let provided_hmac = env.hmac.as_deref().unwrap_or_default();
+                                    let hmac_valid_for = |secret: &str| {
+                                        crate::network::verify_hmac_for_envelope(
+                                            &env.type_,
+                                            &env.payload,
+                                            env.timestamp,
+                                            &env.device_id,
+                                            secret,
+                                            provided_hmac,
+                                        ) || crate::network::verify_hmac_for_envelope(
+                                            &env.type_,
+                                            &env.payload,
+                                            env.timestamp + 978_307_200.0,
+                                            &env.device_id,
+                                            secret,
+                                            provided_hmac,
+                                        )
+                                    };
 
-                                                if hmac_valid {
-                                                    let device_name = pm_guard.get_device_name(&env.device_id)
-                                                        .unwrap_or_else(|| env.device_id.clone());
-                                                    info!("[BLE] HMAC valid for known device {}, auto-resuming session", env.device_id);
-
-                                                    // Update local paired device state
-                                                    *paired_device_id = Some(env.device_id.clone());
-                                                    *paired_device_name = Some(device_name.clone());
-                                                    *device_secret_key = Some(stored_key.clone());
-
-                                                    pm_guard.update_last_seen(&env.device_id);
-
-                                                    // Create BLE pseudo-connection
-                                                    if let Some(ref cm) = conn_mgr {
-                                                        let ble_conn_id = format!("ble-{}", env.device_id);
-                                                        let cm_guard = cm.lock().await;
-                                                        match cm_guard.create_ble_connection(
-                                                            ble_conn_id,
-                                                            env.device_id.clone(),
-                                                            device_name,
-                                                            stored_key,
-                                                            outgoing_tx.clone(),
-                                                        ).await {
-                                                            Ok(_) => {
-                                                                info!("[BLE] BLE pseudo-connection auto-created for resumed session");
-                                                                *ble_conn_created = true;
-                                                            }
-                                                            Err(e) => {
-                                                                error!("[BLE] Failed to create BLE pseudo-connection: {}", e);
-                                                            }
-                                                        }
-                                                    }
-
-                                                    // Emit connection-changed event to frontend
-                                                    Self::emit_to(
-                                                        app_handle,
-                                                        "connection-changed",
-                                                        &ConnectionChangedEvent {
-                                                            connected: true,
-                                                            device_name: paired_device_name.clone(),
-                                                            device_id: paired_device_id.clone(),
-                                                            transport: Some("ble".into()),
-                                                        },
-                                                    );
-                                                } else {
-                                                    warn!("[BLE] HMAC verification failed for device {}", env.device_id);
-                                                }
+                                    let resumed_device = {
+                                        let mut pm_guard = pm.lock().await;
+                                        if let Some(stored_key) = pm_guard.get_device_secret(&env.device_id) {
+                                            if hmac_valid_for(&stored_key) {
+                                                let device_name = pm_guard
+                                                    .get_device_name(&env.device_id)
+                                                    .unwrap_or_else(|| env.device_id.clone());
+                                                pm_guard.update_last_seen(&env.device_id);
+                                                Some((env.device_id.clone(), device_name, stored_key))
+                                            } else {
+                                                warn!("[BLE] HMAC verification failed for device {}", env.device_id);
+                                                None
                                             }
                                         } else {
-                                            info!("[BLE] Device {} not in paired devices list", env.device_id);
+                                            let matching_device = pm_guard
+                                                .get_paired_device_records()
+                                                .into_iter()
+                                                .find(|device| hmac_valid_for(&device.secret_key));
+
+                                            if let Some(previous_device) = matching_device {
+                                                let migrated = pm_guard
+                                                    .migrate_device_id(&previous_device.id, &env.device_id)
+                                                    .unwrap_or_else(|| previous_device.clone());
+                                                warn!(
+                                                    "[BLE] Recovered paired device {} as {}",
+                                                    previous_device.id,
+                                                    env.device_id
+                                                );
+                                                Some((
+                                                    env.device_id.clone(),
+                                                    migrated.name,
+                                                    migrated.secret_key,
+                                                ))
+                                            } else {
+                                                info!("[BLE] Device {} not in paired devices list", env.device_id);
+                                                None
+                                            }
                                         }
+                                    };
+
+                                    if let Some((device_id, device_name, stored_key)) = resumed_device {
+                                        info!("[BLE] HMAC valid for known device {}, auto-resuming session", device_id);
+
+                                        *paired_device_id = Some(device_id.clone());
+                                        *paired_device_name = Some(device_name.clone());
+                                        *device_secret_key = Some(stored_key.clone());
+
+                                        if let Some(ref cm) = conn_mgr {
+                                            let ble_conn_id = format!("ble-{}", device_id);
+                                            let cm_guard = cm.lock().await;
+                                            match cm_guard.create_ble_connection(
+                                                ble_conn_id,
+                                                device_id.clone(),
+                                                device_name.clone(),
+                                                stored_key,
+                                                outgoing_tx.clone(),
+                                            ).await {
+                                                Ok(_) => {
+                                                    info!("[BLE] BLE pseudo-connection auto-created for resumed session");
+                                                    *ble_conn_created = true;
+                                                }
+                                                Err(e) => {
+                                                    error!("[BLE] Failed to create BLE pseudo-connection: {}", e);
+                                                }
+                                            }
+                                        }
+
+                                        Self::emit_to(
+                                            app_handle,
+                                            "connection-changed",
+                                            &ConnectionChangedEvent {
+                                                connected: true,
+                                                device_name: Some(device_name),
+                                                device_id: Some(device_id),
+                                                transport: Some("ble".into()),
+                                            },
+                                        );
+                                    }
                                 }
                             }
 
