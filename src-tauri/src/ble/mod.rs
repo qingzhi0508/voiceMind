@@ -99,6 +99,8 @@ pub struct BleManager {
     /// Channel for sending data back to the iPhone via VM_STATUS.
     /// The BLE event loop reads from this and forwards via peripheral.update_characteristic.
     outgoing_tx: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>,
+    /// Settings store reference for reading ASR engine config during audio sessions.
+    settings_store: std::sync::Mutex<Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>>,
 }
 
 // Safety: BleManager uses only std::sync::Mutex and tokio::sync::Mutex,
@@ -116,6 +118,7 @@ impl BleManager {
             pairing_manager: std::sync::Mutex::new(None),
             connection_manager: std::sync::Mutex::new(None),
             outgoing_tx: std::sync::Mutex::new(None),
+            settings_store: std::sync::Mutex::new(None),
         }
     }
 
@@ -138,6 +141,13 @@ impl BleManager {
     pub fn set_connection_manager(&self, mgr: Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>) {
         if let Ok(mut guard) = self.connection_manager.lock() {
             *guard = Some(mgr);
+        }
+    }
+
+    /// Set the SettingsStore reference for reading ASR engine config during audio sessions.
+    pub fn set_settings_store(&self, store: Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>) {
+        if let Ok(mut guard) = self.settings_store.lock() {
+            *guard = Some(store);
         }
     }
 
@@ -180,7 +190,7 @@ impl BleManager {
             let guard = self.task_handle.lock().await;
             if let Some(ref handle) = *guard {
                 if !handle.is_finished() {
-                    return Err("BLE already running".to_string());
+                    return Ok(());
                 }
             }
         }
@@ -197,11 +207,14 @@ impl BleManager {
             .ok()
             .and_then(|g| g.clone());
 
-        // Take pairing manager (move into the event loop)
-        let pairing_mgr = self.pairing_manager.lock().ok().and_then(|mut g| g.take());
+        // Clone pairing manager so BLE can be stopped/restarted without losing dependencies.
+        let pairing_mgr = self.pairing_manager.lock().ok().and_then(|g| g.clone());
 
         // Clone the connection manager reference for the event loop
         let conn_mgr = self.connection_manager.lock().ok().and_then(|g| g.clone());
+
+        // Clone the settings store for the event loop (third-party ASR setup)
+        let settings_store = self.settings_store.lock().ok().and_then(|g| g.clone());
 
         // Create outgoing channel — BLE event loop reads, ConnectionManager writes
         let (outgoing_tx, outgoing_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -218,6 +231,7 @@ impl BleManager {
                 cmd_rx,
                 pairing_mgr,
                 conn_mgr,
+                settings_store,
                 outgoing_rx,
                 outgoing_tx, // sender for create_ble_connection
             ).await {
@@ -263,6 +277,7 @@ impl BleManager {
         mut cmd_rx: mpsc::Receiver<BleCmd>,
         pairing_manager: Option<Arc<tokio::sync::Mutex<crate::pairing::PairingManager>>>,
         conn_mgr: Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
+        settings_store: Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>,
         mut outgoing_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
         outgoing_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
     ) -> Result<(), String> {
@@ -322,6 +337,7 @@ impl BleManager {
         let mut opus_decoder = OpusDecoder::new().ok();
         let mut ctrl_reassembler = framing::ControlReassembler::new();
         let mut audio_session_active = false;
+        let mut audio_session_id: Option<String> = None;
         let mut connected_client: Option<String> = None;
 
         // BLE-paired device state
@@ -403,9 +419,25 @@ impl BleManager {
                                 if let (Some(ref cm), Some(ref dev_id)) = (&conn_mgr, paired_device_id.as_ref()) {
                                     let ble_conn_id = format!("ble-{}", dev_id);
                                     let cm_guard = cm.lock().await;
+                                    if let Some(session_id) = audio_session_id.take() {
+                                        let _ = cm_guard.process_ble_audio_end(&ble_conn_id, session_id).await;
+                                    }
                                     cm_guard.remove_ble_connection(&ble_conn_id).await;
                                     info!("[BLE] Removed BLE pseudo-connection on disconnect");
                                 }
+                                audio_session_active = false;
+                                audio_session_id = None;
+                                // Emit connection-changed to frontend so main status updates
+                                Self::emit_to(
+                                    &app_handle,
+                                    "connection-changed",
+                                    &ConnectionChangedEvent {
+                                        connected: false,
+                                        device_name: None,
+                                        device_id: None,
+                                        transport: Some("ble".into()),
+                                    },
+                                );
                                 ble_conn_created = false;
                             }
                         }
@@ -447,6 +479,7 @@ impl BleManager {
                                 Self::handle_audio_write(
                                     &mut opus_decoder,
                                     &mut audio_session_active,
+                                    &mut audio_session_id,
                                     &value,
                                     &conn_mgr,
                                     &paired_device_id,
@@ -532,7 +565,7 @@ impl BleManager {
                             // If this ping has an HMAC from a known device, auto-resume session
                             if !*ble_conn_created && env.hmac.is_some() && !env.device_id.is_empty() {
                                 if let Some(ref pm) = pairing_manager {
-                                    if let Ok(mut pm_guard) = pm.try_lock() {
+                                    let mut pm_guard = pm.lock().await;
                                         if pm_guard.is_device_paired(&env.device_id) {
                                             if let Some(stored_key) = pm_guard.get_device_secret(&env.device_id) {
                                                 // Verify HMAC to prove the iPhone knows the shared secret
@@ -583,6 +616,7 @@ impl BleManager {
                                                             connected: true,
                                                             device_name: paired_device_name.clone(),
                                                             device_id: paired_device_id.clone(),
+                                                            transport: Some("ble".into()),
                                                         },
                                                     );
                                                 } else {
@@ -592,7 +626,6 @@ impl BleManager {
                                         } else {
                                             info!("[BLE] Device {} not in paired devices list", env.device_id);
                                         }
-                                    }
                                 }
                             }
 
@@ -777,6 +810,7 @@ impl BleManager {
                 connected: true,
                 device_name: Some(payload.ios_name.clone()),
                 device_id: Some(payload.ios_id.clone()),
+                transport: Some("ble".into()),
             },
         );
 
@@ -830,23 +864,69 @@ impl BleManager {
     }
 
     /// Handle a write to VM_AUDIO (compressed audio stream).
-    /// Decodes audio and feeds it to both virtual mic and the ASR pipeline
-    /// via the BLE pseudo-connection's audio buffer.
+    /// Decodes audio and routes PCM through the same ASR lifecycle as TCP audio.
     async fn handle_audio_write(
         opus_decoder: &mut Option<OpusDecoder>,
         audio_session_active: &mut bool,
+        audio_session_id: &mut Option<String>,
         data: &[u8],
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
         paired_device_id: &Option<String>,
     ) {
         match framing::parse_audio_frame(data) {
             Ok(frame) => {
-                if frame.is_start && !*audio_session_active {
+                let ble_conn_id = paired_device_id
+                    .as_ref()
+                    .map(|dev_id| format!("ble-{}", dev_id));
+                let pcm_sample_rate = if frame.is_opus {
+                    opus_dec::OPUS_SAMPLE_RATE
+                } else {
+                    frame.sample_rate as u32
+                };
+                let pcm_channels = if frame.is_opus {
+                    1
+                } else {
+                    frame.channels.max(1) as u32
+                };
+
+                if frame.is_start && *audio_session_active {
+                    if let (Some(ref cm), Some(ref conn_id), Some(old_session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.take())
+                    {
+                        let cm_guard = cm.lock().await;
+                        let _ = cm_guard.process_ble_audio_end(conn_id, old_session_id).await;
+                        info!("[BLE] Closed stale audio session before starting a new one");
+                    }
+                    *audio_session_active = false;
+                }
+
+                if frame.is_start || !*audio_session_active {
                     *audio_session_active = true;
+                    let session_id = format!("ble-{}", Uuid::new_v4());
+                    *audio_session_id = Some(session_id.clone());
                     info!(
-                        "[BLE] Audio session started: seq={}, rate={}Hz, ch={}, opus={}",
-                        frame.seq, frame.sample_rate, frame.channels, frame.is_opus
+                        "[BLE] Audio session started: seq={}, frame_rate={}Hz, frame_ch={}, pcm_rate={}Hz, pcm_ch={}, opus={}",
+                        frame.seq,
+                        frame.sample_rate,
+                        frame.channels,
+                        pcm_sample_rate,
+                        pcm_channels,
+                        frame.is_opus
                     );
+
+                    if let (Some(ref cm), Some(ref conn_id)) = (conn_mgr, ble_conn_id.as_ref()) {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_start(
+                            conn_id,
+                            session_id,
+                            pcm_sample_rate,
+                            pcm_channels,
+                        ).await {
+                            warn!("[BLE] Failed to start ASR pipeline for VM_AUDIO: {}", e);
+                        }
+                    } else {
+                        warn!("[BLE] Dropping VM_AUDIO start - no ConnectionManager or paired device");
+                    }
                 }
 
                 let pcm = if frame.is_opus {
@@ -868,58 +948,20 @@ impl BleManager {
                 };
 
                 if let Some(ref pcm_data) = pcm {
-                    // Push to virtual microphone (resample to 48kHz first — virtual mic expects 48kHz)
-                    let vmic_audio = crate::network::convert_pcm16_to_virtual_mic_format(
-                        pcm_data,
-                        frame.sample_rate as u32,
-                        frame.channels as u32,
-                    );
-                    if !vmic_audio.is_empty() {
-                        crate::network::push_to_virtual_mic(&vmic_audio);
-                    }
-
-                    // Feed directly into BLE pseudo-connection's audio buffer
-                    // This bypasses the JSON envelope overhead for audio data
-                    if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
-                        let ble_conn_id = format!("ble-{}", dev_id);
-                        let conns = {
-                            let cm_guard = cm.lock().await;
-                            cm_guard.connections()
-                        };
-                        let mut conns_guard = conns.write().await;
-                        if let Some(conn) = conns_guard.get_mut(&ble_conn_id) {
-                            conn.audio_buffer.extend_from_slice(pcm_data);
-                            conn.last_audio_activity = Some(std::time::Instant::now());
-
-                            // Feed to cloud ASR if active
-                            let cloud_session = conn.streaming_cloud_asr.as_ref().map(|s| s.session.clone());
-                            if let Some(ref session) = cloud_session {
-                                let mut session_guard = session.lock().await;
-                                let _ = session_guard.send_audio(pcm_data).await;
-                            }
-
-                            // Feed to VAD if active (Qwen3 segmented recognition)
-                            if let Some(ref mut vad_state) = conn.qwen3_vad {
-                                let _events = vad_state.vad.feed(pcm_data);
-                                vad_state.current_chunk.extend_from_slice(pcm_data);
-                            }
-
-                            // Feed to ONNX buffer if active
-                            if let Some(ref onnx_state) = conn.qwen3_onnx_state {
-                                let f32_samples: Vec<f32> = pcm_data
-                                    .chunks(2)
-                                    .filter_map(|c| {
-                                        if c.len() == 2 {
-                                            Some(i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect();
-                                if let Ok(mut buf) = onnx_state.audio_buffer.try_lock() {
-                                    buf.extend(f32_samples);
-                                }
-                            }
+                    if pcm_data.is_empty() {
+                        // Start/end marker frames may legitimately carry no audio payload.
+                    } else
+                    if let (Some(ref cm), Some(ref conn_id), Some(ref session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.as_ref())
+                    {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_data(
+                            conn_id,
+                            session_id.to_string(),
+                            pcm_data.clone(),
+                            frame.seq as u32,
+                        ).await {
+                            warn!("[BLE] Failed to feed VM_AUDIO frame to ASR pipeline: {}", e);
                         }
                     }
                 }
@@ -927,6 +969,18 @@ impl BleManager {
                 if frame.is_end {
                     *audio_session_active = false;
                     info!("[BLE] Audio session ended: seq={}", frame.seq);
+
+                    if let (Some(ref cm), Some(ref conn_id), Some(session_id)) =
+                        (conn_mgr, ble_conn_id.as_ref(), audio_session_id.take())
+                    {
+                        let cm_guard = cm.lock().await;
+                        if let Err(e) = cm_guard.process_ble_audio_end(
+                            conn_id,
+                            session_id,
+                        ).await {
+                            warn!("[BLE] Failed to end ASR pipeline for VM_AUDIO: {}", e);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -934,4 +988,5 @@ impl BleManager {
             }
         }
     }
+
 }

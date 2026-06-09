@@ -8,6 +8,8 @@ pub struct ConnectionChangedEvent {
     pub connected: bool,
     pub device_name: Option<String>,
     pub device_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,12 +137,14 @@ impl EventEmitter {
         connected: bool,
         device_name: Option<String>,
         device_id: Option<String>,
+        transport: Option<String>,
     ) {
         if let Some(ref handle) = self.app_handle {
             let event = ConnectionChangedEvent {
                 connected,
                 device_name: device_name.clone(),
                 device_id,
+                transport,
             };
 
             if let Err(e) = handle.emit("connection-changed", event) {

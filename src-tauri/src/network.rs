@@ -440,8 +440,8 @@ pub struct Connection {
     /// Background task that polls VAD recognition results for partial display
     qwen3_vad_poll_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) qwen3_onnx_state: Option<Qwen3OnnxState>,
-    third_party_shortcut_keys: Option<Vec<u16>>,
-    third_party_shortcut_mode: Option<String>,
+    pub(crate) third_party_shortcut_keys: Option<Vec<u16>>,
+    pub(crate) third_party_shortcut_mode: Option<String>,
     third_party_default_input_guard: Option<ThirdPartyDefaultInputGuard>,
     pub audio_buffer: Vec<u8>,
     pub audio_sample_rate: u32,
@@ -621,7 +621,7 @@ impl ConnectionManager {
         self.running = false;
         // Emit disconnected event
         let emitter = self.event_emitter.lock().await;
-        emitter.emit_connection_changed(false, None, None);
+        emitter.emit_connection_changed(false, None, None, Some("wifi".into()));
         info!("Server stopped");
         Ok(())
     }
@@ -651,6 +651,7 @@ impl ConnectionManager {
                     connected: true,
                     name: conn.device_name.clone(),
                     device_id: conn.device_id.clone(),
+                    transport: Some("wifi".into()),
                 })
             } else {
                 None
@@ -801,9 +802,17 @@ impl ConnectionManager {
     pub async fn remove_ble_connection(&self, conn_id: &str) {
         info!("[BLE] Removing BLE pseudo-connection: {}", conn_id);
         let mut conns = self.connections.write().await;
-        if let Some(conn) = conns.remove(conn_id) {
-            // Clean up any active ASR sessions
-            drop(conn);
+        if let Some(mut conn) = conns.remove(conn_id) {
+            cleanup_third_party_session(&mut conn, "BLE disconnected");
+            if let Some(handle) = conn.qwen3_vad_poll_task {
+                handle.abort();
+            }
+            if let Some(onnx_state) = conn.qwen3_onnx_state {
+                onnx_state.cancel_token.cancel();
+                if let Some(handle) = onnx_state.interval_handle {
+                    handle.abort();
+                }
+            }
         }
     }
 
@@ -864,12 +873,73 @@ impl ConnectionManager {
             }
         }
     }
+
+    /// Start an ASR session for raw PCM carried over the BLE VM_AUDIO characteristic.
+    /// This keeps BLE's compact binary audio transport on the wire while reusing the
+    /// same session setup as the TCP audioStart path.
+    pub async fn process_ble_audio_start(
+        &self,
+        conn_id: &str,
+        session_id: String,
+        sample_rate: u32,
+        channels: u32,
+    ) -> Result<(), String> {
+        let payload = AudioStartPayload {
+            session_id,
+            language: "auto".to_string(),
+            sample_rate,
+            channels,
+            format: "pcm16".to_string(),
+        };
+        let envelope = local_envelope(MessageType::AudioStart, payload)?;
+        self.process_ble_message(conn_id, envelope).await
+    }
+
+    /// Feed decoded BLE PCM into the standard audioData path.
+    pub async fn process_ble_audio_data(
+        &self,
+        conn_id: &str,
+        session_id: String,
+        audio_data: Vec<u8>,
+        sequence_number: u32,
+    ) -> Result<(), String> {
+        let payload = AudioDataPayload {
+            session_id,
+            audio_data,
+            sequence_number,
+        };
+        let envelope = local_envelope(MessageType::AudioData, payload)?;
+        self.process_ble_message(conn_id, envelope).await
+    }
+
+    /// End an ASR session for raw PCM carried over BLE VM_AUDIO.
+    pub async fn process_ble_audio_end(
+        &self,
+        conn_id: &str,
+        session_id: String,
+    ) -> Result<(), String> {
+        let payload = AudioEndPayload { session_id };
+        let envelope = local_envelope(MessageType::AudioEnd, payload)?;
+        self.process_ble_message(conn_id, envelope).await
+    }
 }
 
 impl Default for ConnectionManager {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn local_envelope<T: Serialize>(message_type: MessageType, payload: T) -> Result<Envelope, String> {
+    let payload_bytes =
+        serde_json::to_vec(&payload).map_err(|e| format!("Failed to encode payload: {}", e))?;
+    Ok(Envelope {
+        type_: message_type.as_str().to_string(),
+        payload: payload_bytes,
+        timestamp: unix_seconds_now() - APPLE_EPOCH_OFFSET,
+        device_id: windows_device_id(),
+        hmac: None,
+    })
 }
 
 async fn handle_connection(
@@ -982,7 +1052,7 @@ async fn handle_connection(
             ConnectionState::Paired | ConnectionState::Listening
         ) {
             let emitter = event_emitter.lock().await;
-            emitter.emit_connection_changed(false, conn.device_name, conn.device_id);
+            emitter.emit_connection_changed(false, conn.device_name, conn.device_id, Some("wifi".into()));
         }
     }
 
@@ -1262,7 +1332,7 @@ async fn hydrate_existing_paired_connection(
 
         if just_promoted {
             let emitter = event_emitter.lock().await;
-            emitter.emit_connection_changed(true, device_name, Some(device_id));
+            emitter.emit_connection_changed(true, device_name, Some(device_id), Some("wifi".into()));
             drop(emitter);
             let asr_provider = asr_provider.clone();
             let settings_store = settings_store.clone();
@@ -1363,7 +1433,7 @@ async fn hydrate_existing_paired_connection(
 
     if just_promoted {
         let emitter = event_emitter.lock().await;
-        emitter.emit_connection_changed(true, device_name, Some(device_id));
+        emitter.emit_connection_changed(true, device_name, Some(device_id), Some("wifi".into()));
         drop(emitter);
         let asr_provider = asr_provider.clone();
         let settings_store = settings_store.clone();
@@ -1520,7 +1590,7 @@ async fn handle_pair_confirm(
 
     info!("PairSuccess sent successfully, emitting connection-changed event");
     let emitter = event_emitter.lock().await;
-    emitter.emit_connection_changed(true, Some(payload.ios_name.clone()), Some(payload.ios_id));
+    emitter.emit_connection_changed(true, Some(payload.ios_name.clone()), Some(payload.ios_id), Some("wifi".into()));
     drop(emitter);
     let asr_provider = asr_provider.clone();
     let settings_store = settings_store.clone();
@@ -2489,6 +2559,11 @@ async fn handle_audio_end(
     drop(emitter);
 
     if audio_data.is_empty() {
+        release_third_party_shortcut(
+            third_party_keys.as_ref(),
+            third_party_shortcut_mode.as_deref(),
+            "empty audio end",
+        );
         release_third_party_default_input_guard(third_party_default_input_guard.take());
         return Ok(());
     }
@@ -2515,6 +2590,16 @@ async fn handle_audio_end(
 
     // Third-party ASR: release shortcut keys, save the original audio, and skip built-in recognition/injection.
     if asr_engine == "third_party" {
+        let stop_delay_ms = {
+            let settings = settings_store.lock().await;
+            settings
+                .get()
+                .third_party_asr
+                .pre_delay_ms
+                .max(300)
+                .min(1500)
+        };
+        tokio::time::sleep(Duration::from_millis(stop_delay_ms)).await;
         release_third_party_shortcut(
             third_party_keys.as_ref(),
             third_party_shortcut_mode.as_deref(),

@@ -45,6 +45,8 @@ socket2 = "0.5"
 zip = "2"
 cpal = "0.15"
 sys-locale = "0.3"
+ble-peripheral-rust = "0.2"
+opus = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -54,8 +56,6 @@ core-foundation = "0.10"
 coreaudio-rs = "0.11"
 cocoa = "0.26"
 objc = "0.2"
-ble-peripheral-rust = "0.2"
-opus = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -74,6 +74,9 @@ windows = { version = "0.61", features = [
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[patch.crates-io]
+ble-peripheral-rust = { path = "../vendor/ble-peripheral-rust" }
 
 [profile.release]
 panic = "abort"

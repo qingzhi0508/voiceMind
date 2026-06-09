@@ -5,6 +5,7 @@ export const state = {
   listening: false,
   deviceName: null,
   deviceId: null,
+  transport: null,
   pairingCode: "",
   pairingIp: null,
   pairingPort: null,

@@ -664,8 +664,9 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       if (state.listening) dot.classList.add("listening");
       else if (state.connected) dot.classList.add("connected");
       document.getElementById("side-title").textContent = connLabel();
+      const transportTag = state.transport === "ble" ? ` · ${t("status.ble")}` : "";
       document.getElementById("side-detail").textContent = state.deviceName
-        ? `${state.deviceName} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
+        ? `${state.deviceName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
         : t("status.waitingIPhone");
 
       const connBadge = document.getElementById("home-badge-conn");
@@ -929,6 +930,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.connected = next;
         state.deviceName = nextName;
         state.deviceId = s && s.device_id ? s.device_id : null;
+        state.transport = (s && s.transport) || null;
         if (changed) {
           addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
           if (next) refreshPairing();
@@ -1919,6 +1921,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.connected = next;
         state.deviceName = nextName;
         state.deviceId = p.device_id || p.deviceId || null;
+        // WiFi priority: don't downgrade to BLE if WiFi is already active
+        if (next && state.transport === "wifi" && p.transport === "ble") {
+          // Keep current WiFi transport
+        } else {
+          state.transport = p.transport || (next ? "wifi" : null);
+        }
         if (!next) state.listening = false;
         if (changed) addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
         renderStatus();
@@ -2027,6 +2035,25 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         const p = event.payload || {};
         console.log("ble-state-changed:", p);
         renderBleState(p);
+
+        // Also drive main status when BLE connects/disconnects
+        // Belt-and-suspenders alongside connection-changed + syncStatus polling
+        if (p.state === "connected") {
+          if (!state.connected) {
+            state.connected = true;
+            state.deviceName = p.device_name || null;
+            state.transport = "ble";
+            renderStatus();
+          }
+        } else if (p.state === "advertising" || p.state === "uninitialized" || p.state === "error") {
+          if (state.transport === "ble") {
+            state.connected = false;
+            state.deviceName = null;
+            state.transport = null;
+            state.listening = false;
+            renderStatus();
+          }
+        }
       }));
     }
 
@@ -2199,10 +2226,19 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       try { await bindEvents(); console.log("init: event listeners registered"); }
       catch (e) { console.warn("init: event listeners failed, polling only:", e); }
 
-      // Load initial BLE status (macOS only)
+      // Load initial BLE status and auto-start if it was active last session
       try {
         const bleStatus = await invoke("ble_status");
         renderBleState(bleStatus);
+        // Auto-start BLE if it was active when the app was last closed
+        if (bleStatus.state === "uninitialized" && state.settings && state.settings.ble_active) {
+          console.log("init: auto-starting BLE (was active last session)");
+          try {
+            await invoke("ble_start");
+            const newStatus = await invoke("ble_status");
+            renderBleState(newStatus);
+          } catch (e) { console.warn("init: BLE auto-start failed:", e); }
+        }
       } catch (e) { /* BLE not available on this platform */ }
     }
     init();

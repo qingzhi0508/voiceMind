@@ -5,7 +5,7 @@
 //!   Byte 2:    flags (bit7=AudioStart, bit6=AudioEnd, bit5=Opus)
 //!   Byte 3-4: original sample rate (u16 LE)
 //!   Byte 5:    channel count
-//!   Byte 6-N:  Opus frame data
+//!   Byte 6-N:  Opus frame data or raw PCM payload. Start/end frames may have no payload.
 //!
 //! ## Control message (VM_CTRL write)
 //!   Raw bytes of a JSON Envelope (same as TCP protocol).
@@ -34,8 +34,8 @@ pub struct AudioFrame {
 
 /// Parse a raw VM_AUDIO write into an AudioFrame.
 pub fn parse_audio_frame(data: &[u8]) -> Result<AudioFrame, String> {
-    if data.len() < 7 {
-        return Err(format!("Audio frame too short: {} bytes (need >= 7)", data.len()));
+    if data.len() < 6 {
+        return Err(format!("Audio frame too short: {} bytes (need >= 6)", data.len()));
     }
 
     let seq = u16::from_le_bytes([data[0], data[1]]);
