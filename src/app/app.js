@@ -2035,6 +2035,25 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         const p = event.payload || {};
         console.log("ble-state-changed:", p);
         renderBleState(p);
+
+        // Also drive main status when BLE connects/disconnects
+        // Belt-and-suspenders alongside connection-changed + syncStatus polling
+        if (p.state === "connected") {
+          if (!state.connected) {
+            state.connected = true;
+            state.deviceName = p.device_name || null;
+            state.transport = "ble";
+            renderStatus();
+          }
+        } else if (p.state === "advertising" || p.state === "uninitialized" || p.state === "error") {
+          if (state.transport === "ble") {
+            state.connected = false;
+            state.deviceName = null;
+            state.transport = null;
+            state.listening = false;
+            renderStatus();
+          }
+        }
       }));
     }
 
