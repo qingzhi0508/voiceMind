@@ -440,8 +440,8 @@ pub struct Connection {
     /// Background task that polls VAD recognition results for partial display
     qwen3_vad_poll_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) qwen3_onnx_state: Option<Qwen3OnnxState>,
-    third_party_shortcut_keys: Option<Vec<u16>>,
-    third_party_shortcut_mode: Option<String>,
+    pub(crate) third_party_shortcut_keys: Option<Vec<u16>>,
+    pub(crate) third_party_shortcut_mode: Option<String>,
     third_party_default_input_guard: Option<ThirdPartyDefaultInputGuard>,
     pub audio_buffer: Vec<u8>,
     pub audio_sample_rate: u32,
@@ -621,7 +621,7 @@ impl ConnectionManager {
         self.running = false;
         // Emit disconnected event
         let emitter = self.event_emitter.lock().await;
-        emitter.emit_connection_changed(false, None, None);
+        emitter.emit_connection_changed(false, None, None, Some("wifi".into()));
         info!("Server stopped");
         Ok(())
     }
@@ -651,6 +651,7 @@ impl ConnectionManager {
                     connected: true,
                     name: conn.device_name.clone(),
                     device_id: conn.device_id.clone(),
+                    transport: Some("wifi".into()),
                 })
             } else {
                 None
@@ -982,7 +983,7 @@ async fn handle_connection(
             ConnectionState::Paired | ConnectionState::Listening
         ) {
             let emitter = event_emitter.lock().await;
-            emitter.emit_connection_changed(false, conn.device_name, conn.device_id);
+            emitter.emit_connection_changed(false, conn.device_name, conn.device_id, Some("wifi".into()));
         }
     }
 
@@ -1262,7 +1263,7 @@ async fn hydrate_existing_paired_connection(
 
         if just_promoted {
             let emitter = event_emitter.lock().await;
-            emitter.emit_connection_changed(true, device_name, Some(device_id));
+            emitter.emit_connection_changed(true, device_name, Some(device_id), Some("wifi".into()));
             drop(emitter);
             let asr_provider = asr_provider.clone();
             let settings_store = settings_store.clone();
@@ -1363,7 +1364,7 @@ async fn hydrate_existing_paired_connection(
 
     if just_promoted {
         let emitter = event_emitter.lock().await;
-        emitter.emit_connection_changed(true, device_name, Some(device_id));
+        emitter.emit_connection_changed(true, device_name, Some(device_id), Some("wifi".into()));
         drop(emitter);
         let asr_provider = asr_provider.clone();
         let settings_store = settings_store.clone();
@@ -1520,7 +1521,7 @@ async fn handle_pair_confirm(
 
     info!("PairSuccess sent successfully, emitting connection-changed event");
     let emitter = event_emitter.lock().await;
-    emitter.emit_connection_changed(true, Some(payload.ios_name.clone()), Some(payload.ios_id));
+    emitter.emit_connection_changed(true, Some(payload.ios_name.clone()), Some(payload.ios_id), Some("wifi".into()));
     drop(emitter);
     let asr_provider = asr_provider.clone();
     let settings_store = settings_store.clone();
