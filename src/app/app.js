@@ -453,6 +453,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   const title = document.getElementById("tp-driver-title");
   const desc = document.getElementById("tp-driver-desc");
   const officialBtn = document.getElementById("tp-driver-open-official");
+  const installBtn = document.getElementById("tp-driver-install");
   const recheckBtn = document.getElementById("tp-driver-recheck");
   const vmicEl = document.getElementById("tp-use-virtual-mic");
   if (!card || !icon || !title || !desc) return;
@@ -470,6 +471,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
       ? "macOS 需要安装 VoiceMind Mic 驱动后，第三方识别软件才能接收 VoiceMind 音频。"
       : "Windows 需要安装 VB-Audio Virtual Cable 后，第三方识别软件才能接收 VoiceMind 音频。";
     if (officialBtn) officialBtn.hidden = isMac;
+    if (installBtn) installBtn.style.display = "none";
     if (recheckBtn) recheckBtn.disabled = state.thirdPartyDriverChecking;
     if (vmicEl) vmicEl.disabled = false;
     return;
@@ -504,6 +506,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
     desc.textContent = status.message || "第三方识别软件可以选择对应的虚拟麦克风作为输入。";
     if (vmicEl) vmicEl.disabled = false;
     if (officialBtn && !isMac) officialBtn.hidden = true;
+    if (installBtn) installBtn.style.display = "none";
     return;
   }
 
@@ -511,9 +514,12 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   icon.textContent = "!";
   title.textContent = `未检测到 ${driverName}`;
   if (isMac) {
-    desc.textContent = "请在「关于」页面安装 VoiceMind Mic 驱动，安装完成后回到这里重新检测。";
+    desc.textContent = "点击「安装 VoiceMind Mic」按钮一键安装虚拟音频驱动，安装完成后重新检测。";
+    if (installBtn) installBtn.style.display = "";
+    if (officialBtn) officialBtn.hidden = true;
   } else {
     desc.textContent = "点击下载按钮后，VoiceMind 会用浏览器打开 VB-Audio 官方 ZIP 下载链接，并弹出安装教程。下载完成后请手动解压，运行官方安装器，完成后重启并重新检测。";
+    if (installBtn) installBtn.style.display = "none";
   }
   if (vmicEl) vmicEl.disabled = false;
 }
@@ -2037,6 +2043,26 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         return;
       }
       shellOpen(url);
+    });
+    document.getElementById("tp-driver-install")?.addEventListener("click", async () => {
+      const btn = document.getElementById("tp-driver-install");
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "正在安装...";
+      try {
+        const result = await window.__TAURI_INTERNALS__.invoke("install_voicemind_mic_driver");
+        toast(result || "安装成功");
+        await checkThirdPartyDriverStatus({ showToast: true });
+      } catch (err) {
+        if (String(err).includes("cancelled") || String(err).includes("取消")) {
+          toast("安装已取消");
+        } else {
+          toast("安装失败：" + err);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "安装 VoiceMind Mic";
+      }
     });
     document.getElementById("tp-driver-recheck")?.addEventListener("click", () => {
       checkThirdPartyDriverStatus({ showToast: true });

@@ -1,6 +1,8 @@
 use crate::{asr, AppState, speech::HistoryItem};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, PhysicalPosition, Position, State};
+#[cfg(target_os = "macos")]
+use tauri::path::BaseDirectory;
 use std::net::UdpSocket;
 use std::sync::Arc;
 use tracing::info;
@@ -2276,7 +2278,7 @@ pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtua
         let message = if installed {
             "VoiceMind Mic 驱动已安装。第三方识别软件可以选择「VoiceMind Mic」作为麦克风输入。".to_string()
         } else {
-            "未检测到 VoiceMind Mic 驱动。请在「关于」页面安装驱动后重试。".to_string()
+            "未检测到 VoiceMind Mic 驱动。点击「安装驱动」按钮一键安装。".to_string()
         };
 
         Ok(ThirdPartyVirtualAudioDriverStatus {
@@ -2286,8 +2288,8 @@ pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtua
             installed,
             status: status.to_string(),
             required_driver: "VoiceMind Mic".to_string(),
-            official_url: String::new(),
-            install_integration_allowed: false,
+            official_url: "voicemind-internal".to_string(),
+            install_integration_allowed: true,
             device_names: crate::virtual_mic::list_devices().unwrap_or_default(),
             message,
         })
@@ -2307,6 +2309,66 @@ pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtua
             device_names: Vec::new(),
             message: "External virtual audio driver detection is not available on this platform.".to_string(),
         })
+    }
+}
+
+/// Install VoiceMindMic.driver from bundled resources to /Library/Audio/Plug-Ins/HAL/
+#[tauri::command]
+pub async fn install_voicemind_mic_driver(app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return Err("This feature is only available on macOS.".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // Resolve the bundled driver from app resources
+        let driver_resource = app.path()
+            .resolve("bin/VoiceMindMic.driver", BaseDirectory::Resource)
+            .map_err(|e| format!("Failed to resolve driver resource: {}", e))?;
+
+        if !driver_resource.exists() {
+            return Err(format!(
+                "Driver bundle not found in app resources: {:?}",
+                driver_resource
+            ));
+        }
+
+        let driver_src = driver_resource.to_string_lossy().to_string();
+        let target_dir = "/Library/Audio/Plug-Ins/HAL";
+        let target = format!("{}/VoiceMindMic.driver", target_dir);
+
+        // Use osascript to prompt for admin privileges
+        let script = format!(
+            r#"
+do shell script "mkdir -p '{target_dir}' && rm -rf '{target}' && cp -R '{src}' '{target_dir}/' && chown -R root:wheel '{target}' && chmod -R go-w '{target}' && killall coreaudiod" with administrator privileges
+"#,
+            src = driver_src,
+            target_dir = target_dir,
+            target = target
+        );
+
+        let output = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .map_err(|e| format!("Failed to run osascript: {}", e))?;
+
+        if output.status.success() {
+            // Verify installation
+            if std::path::Path::new(&target).exists() {
+                Ok("VoiceMind Mic 驱动安装成功！".to_string())
+            } else {
+                Err("安装命令执行成功但驱动文件未找到，请重试。".to_string())
+            }
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("User canceled") || stderr.contains("-128") {
+                Err("用户取消了安装。".to_string())
+            } else {
+                Err(format!("安装失败: {}", stderr))
+            }
+        }
     }
 }
 
