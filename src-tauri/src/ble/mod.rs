@@ -407,11 +407,23 @@ impl BleManager {
                             );
                             if subscribed {
                                 connected_client = Some(request.client.clone());
+                                // Try to resolve a friendly device name from pairing records
+                                let mut friendly_name = paired_device_name.clone()
+                                    .unwrap_or_else(|| request.client.clone());
+                                if friendly_name == request.client {
+                                    if let Some(ref pm) = pairing_manager {
+                                        if let Ok(mgr) = pm.try_lock() {
+                                            if let Some(name) = mgr.get_device_name(&request.client) {
+                                                friendly_name = name;
+                                            }
+                                        }
+                                    }
+                                }
                                 Self::update_ble_state(
                                     &state_store,
                                     &app_handle,
                                     BleState::Connected {
-                                        device_name: request.client.clone(),
+                                        device_name: friendly_name.clone(),
                                     },
                                 );
                                 Self::emit_to(
@@ -419,7 +431,7 @@ impl BleManager {
                                     "connection-changed",
                                     &ConnectionChangedEvent {
                                         connected: true,
-                                        device_name: Some(request.client),
+                                        device_name: Some(friendly_name),
                                         device_id: None,
                                         transport: Some("ble".into()),
                                     },
@@ -477,6 +489,7 @@ impl BleManager {
                             if request.characteristic == ctrl_uuid {
                                 Self::handle_ctrl_write(
                                     &app_handle,
+                                    &state_store,
                                     &pairing_manager,
                                     &conn_mgr,
                                     &outgoing_tx,
@@ -558,6 +571,7 @@ impl BleManager {
     /// Parses the JSON Envelope and dispatches to the appropriate handler.
     async fn handle_ctrl_write(
         app_handle: &Option<tauri::AppHandle>,
+        state_store: &Arc<std::sync::Mutex<BleState>>,
         pairing_manager: &Option<Arc<tokio::sync::Mutex<crate::pairing::PairingManager>>>,
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
         outgoing_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
@@ -584,6 +598,7 @@ impl BleManager {
                         "pairConfirm" => {
                             Self::handle_pair_confirm(
                                 app_handle,
+                                &state_store,
                                 pairing_manager,
                                 conn_mgr,
                                 outgoing_tx,
@@ -778,6 +793,7 @@ impl BleManager {
     /// Handle a pairConfirm envelope received via BLE.
     async fn handle_pair_confirm(
         app_handle: &Option<tauri::AppHandle>,
+        state_store: &Arc<std::sync::Mutex<BleState>>,
         pairing_manager: &Option<Arc<tokio::sync::Mutex<crate::pairing::PairingManager>>>,
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
         outgoing_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
@@ -875,6 +891,15 @@ impl BleManager {
             }
             Err(e) => error!("[BLE] Failed to serialize pairSuccess response: {}", e),
         }
+
+        // Update BleState with the real device name (replaces UUID from subscription)
+        Self::update_ble_state(
+            &state_store,
+            app_handle,
+            BleState::Connected {
+                device_name: payload.ios_name.clone(),
+            },
+        );
 
         // Emit connection-changed event to frontend
         Self::emit_to(

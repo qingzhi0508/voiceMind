@@ -4,9 +4,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 40px 20px;
-  min-height: calc(100vh - 120px);
-  justify-content: center;
+  padding: 40px 20px 16px;
 }
 .about-icon {
   width: 72px;
@@ -78,3 +76,19 @@
 .update-result .update-status.checking { color: var(--accent); }
 .update-result .update-status.error { color: var(--accent-danger); }
 .update-result .update-status.up-to-date { color: var(--accent-success); }
+
+/* Log panel inside about page */
+.log-panel {
+  padding: 0 20px 20px;
+}
+.log-panel .search-row {
+  margin-top: 20px;
+}
+.log-panel .summary-row {
+  margin-top: 10px;
+}
+.log-panel .list {
+  margin-top: 10px;
+  max-height: 40vh;
+  overflow-y: auto;
+}

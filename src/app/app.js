@@ -109,6 +109,8 @@ const updateResult = document.getElementById("update-result");
 const btnCheckUpdate = document.getElementById("btn-check-update");
 const btnOpenReleases = document.getElementById("btn-open-releases");
 const btnUserGuide = document.getElementById("btn-user-guide");
+const btnToggleLog = document.getElementById("btn-toggle-log");
+const logPanel = document.getElementById("log-panel");
 const RELEASES_URL = "https://github.com/qingzhi0508/VoiceMind/releases";
 const VB_CABLE_OFFICIAL_URL = "https://vb-audio.com/Cable/";
 const IS_PREVIEW_MAC = navigator.userAgent.includes("Mac");
@@ -2238,6 +2240,14 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       if (btnUserGuide) {
         btnUserGuide.addEventListener("click", () => {
           if (showOnboarding) showOnboarding();
+        });
+      }
+
+      if (btnToggleLog) {
+        btnToggleLog.addEventListener("click", () => {
+          const visible = logPanel && !logPanel.hidden;
+          if (logPanel) logPanel.hidden = !logPanel.hidden;
+          if (btnToggleLog) btnToggleLog.textContent = visible ? "查看日志" : "收起日志";
         });
       }
 
