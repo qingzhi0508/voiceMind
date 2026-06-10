@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::collections::HashSet;
 
 use cocoa::base::{id, nil};
 use objc::{class, msg_send, sel, sel_impl};
@@ -35,10 +36,14 @@ static GLOBAL_MONITOR: Mutex<Option<SendId>> = Mutex::new(None);
 
 fn keycode_to_name(keycode: u16) -> String {
     match keycode {
-        0x37 | 0x36 => "Cmd".into(),
-        0x3B | 0x3E => "Ctrl".into(),
-        0x3A | 0x3D => "Alt".into(),
-        0x38 | 0x3C => "Shift".into(),
+        0x37 => "左 Cmd".into(),
+        0x36 => "右 Cmd".into(),
+        0x3B => "左 Ctrl".into(),
+        0x3E => "右 Ctrl".into(),
+        0x3A => "左 Option".into(),
+        0x3D => "右 Option".into(),
+        0x38 => "左 Shift".into(),
+        0x3C => "右 Shift".into(),
         0x3F => "Fn".into(),
         49 => "Space".into(),
         36 => "Enter".into(),
@@ -93,7 +98,7 @@ fn digit_for_keycode(keycode: u16) -> char {
 fn modifiers_from_nsflags(flags: u64) -> Vec<&'static str> {
     let mut mods = Vec::new();
     if flags & 0x00040000 != 0 { mods.push("Ctrl"); }
-    if flags & 0x00080000 != 0 { mods.push("Alt"); }
+    if flags & 0x00080000 != 0 { mods.push("Option"); }
     if flags & 0x00020000 != 0 { mods.push("Shift"); }
     if flags & 0x00100000 != 0 { mods.push("Cmd"); }
     if flags & 0x00800000 != 0 { mods.push("Fn"); }
@@ -107,7 +112,9 @@ fn modifiers_from_nsflags(flags: u64) -> Vec<&'static str> {
 use std::sync::Arc;
 
 struct RecState {
-    /// Currently held modifier names.
+    /// Currently held modifier keycodes (for left/right distinction).
+    held_modifier_keycodes: Mutex<HashSet<u16>>,
+    /// Currently held modifier names (derived from keycodes).
     held_modifiers: Mutex<Vec<String>>,
     /// Last non-modifier key pressed.
     held_regular: Mutex<Option<String>>,
@@ -120,6 +127,7 @@ struct RecState {
 impl RecState {
     fn new() -> Self {
         Self {
+            held_modifier_keycodes: Mutex::new(HashSet::new()),
             held_modifiers: Mutex::new(Vec::new()),
             held_regular: Mutex::new(None),
             peak_shortcut: Mutex::new(String::new()),
@@ -265,12 +273,26 @@ fn handle_nsevent(event: id, state: &Arc<RecState>) {
         match event_type {
             12 => {
                 // FlagsChanged — modifier key state changed
-                let flags: u64 = msg_send![event, modifierFlags];
-                let mods: Vec<String> = modifiers_from_nsflags(flags)
-                    .iter().map(|s| s.to_string()).collect();
+                // Track individual keycodes via toggle (pressed ↔ released)
+                if is_modifier_keycode(keycode) {
+                    let mut held_kcs = state.held_modifier_keycodes.lock().unwrap();
+                    if held_kcs.contains(&keycode) {
+                        held_kcs.remove(&keycode);
+                    } else {
+                        held_kcs.insert(keycode);
+                    }
+                }
+
+                // Build ordered modifier names from held keycodes
+                let ordered: Vec<u16> = vec![0x3B, 0x3E, 0x3A, 0x3D, 0x38, 0x3C, 0x37, 0x36, 0x3F];
+                let held_kcs = state.held_modifier_keycodes.lock().unwrap();
+                let mods: Vec<String> = ordered.iter()
+                    .filter(|kc| held_kcs.contains(kc))
+                    .map(|kc| keycode_to_name(*kc))
+                    .collect();
+                drop(held_kcs);
 
                 *state.held_modifiers.lock().unwrap() = mods;
-
                 let shortcut = state.held_modifiers.lock().unwrap().join("+");
                 if !shortcut.is_empty() {
                     state.had_keys.store(true, Ordering::Relaxed);
@@ -301,9 +323,7 @@ fn handle_nsevent(event: id, state: &Arc<RecState>) {
                 *state.held_regular.lock().unwrap() = Some(key_name.clone());
                 state.had_keys.store(true, Ordering::Relaxed);
 
-                let flags: u64 = msg_send![event, modifierFlags];
-                let mut parts: Vec<String> = modifiers_from_nsflags(flags)
-                    .iter().map(|s| s.to_string()).collect();
+                let mut parts: Vec<String> = state.held_modifiers.lock().unwrap().clone();
                 parts.push(key_name);
 
                 let shortcut = parts.join("+");

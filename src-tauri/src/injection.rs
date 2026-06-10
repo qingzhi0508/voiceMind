@@ -139,12 +139,20 @@ mod macos_shortcut {
         let mut final_key: Option<u16> = None;
 
         let modifier_map: &[(&str, u16)] = &[
+            ("左 Cmd", 0x37),
+            ("右 Cmd", 0x36),
             ("Cmd", 0x37),
             ("Command", 0x37),
+            ("左 Ctrl", 0x3B),
+            ("右 Ctrl", 0x3E),
             ("Ctrl", 0x3B),
             ("Control", 0x3B),
+            ("左 Option", 0x3A),
+            ("右 Option", 0x3D),
             ("Alt", 0x3A),
             ("Option", 0x3A),
+            ("左 Shift", 0x38),
+            ("右 Shift", 0x3C),
             ("Shift", 0x38),
             ("Fn", 0x3F),
         ];

@@ -210,55 +210,6 @@
   color: var(--accent);
   background: transparent;
 }
-.profile-add-input {
-  padding: 3px 6px;
-  gap: 4px;
-  border-color: var(--accent);
-  background: var(--input-bg, #fff);
-}
-.profile-add-field {
-  width: 80px;
-  min-width: 60px;
-  padding: 2px 6px;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-  font-family: inherit;
-  line-height: 1.4;
-}
-.profile-add-field::placeholder {
-  color: var(--text-tertiary, #bbb);
-}
-.profile-add-confirm,
-.profile-add-cancel {
-  width: 22px;
-  height: 22px;
-  border: none;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  cursor: pointer;
-  padding: 0;
-  line-height: 1;
-  transition: background 0.15s, color 0.15s;
-}
-.profile-add-confirm {
-  background: var(--accent);
-  color: #fff;
-}
-.profile-add-confirm:hover { filter: brightness(1.1); }
-.profile-add-cancel {
-  background: var(--surface-secondary, #f0f0f0);
-  color: var(--text-secondary);
-}
-.profile-add-cancel:hover {
-  background: var(--accent-danger);
-  color: #fff;
-}
 
 /* Delete inline confirmation */
 #tp-delete-profile[data-confirming="true"] {
@@ -596,4 +547,46 @@ button.engine-status:hover { filter: brightness(1.08); transform: scale(1.04); }
 @media (max-width: 900px) {
   .modal-backdrop { padding: var(--space-lg); }
   .modal-header { flex-direction: column; }
+}
+
+/* Add Profile Modal */
+.add-profile-dialog {
+  width: min(400px, 100%);
+  padding: 24px;
+}
+.add-profile-body {
+  margin: 20px 0 24px;
+}
+.add-profile-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  letter-spacing: -0.01em;
+}
+.add-profile-label input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--duration-quick) var(--ease-gentle);
+}
+.add-profile-label input:focus {
+  border-color: var(--accent);
+}
+.add-profile-label input::placeholder {
+  color: var(--text-tertiary);
+}
+.add-profile-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }

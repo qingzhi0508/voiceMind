@@ -633,6 +633,28 @@
     </div>
   </div>
 
+  <!-- Add Profile Modal -->
+  <div id="add-profile-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog add-profile-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>添加配置</h3>
+          <p>为第三方识别创建一个新的快捷键配置。</p>
+        </div>
+        <button id="add-profile-close" class="btn ghost compact modal-close" type="button">×</button>
+      </div>
+      <div class="add-profile-body">
+        <label class="add-profile-label">配置名称
+          <input id="add-profile-name" type="text" placeholder="例如：微信、飞书" maxlength="20" autocomplete="off">
+        </label>
+      </div>
+      <div class="add-profile-footer">
+        <button id="add-profile-cancel-btn" class="btn secondary" type="button">取消</button>
+        <button id="add-profile-confirm-btn" class="btn primary" type="button">添加</button>
+      </div>
+    </div>
+  </div>
+
     <script>
       // Debug: test if basic click events work
       document.addEventListener('DOMContentLoaded', () => {

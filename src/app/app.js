@@ -1383,60 +1383,35 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     }
 
     function showAddProfileInput() {
-      const container = document.getElementById("tp-profile-tabs");
-      if (!container) return;
-      // Prevent duplicate inputs
-      if (container.querySelector(".profile-add-input")) return;
-      // Hide the + button
-      const addBtn = container.querySelector(".profile-tab-add");
-      if (addBtn) addBtn.style.display = "none";
-      // Create inline input
-      const wrapper = document.createElement("div");
-      wrapper.className = "profile-tab profile-add-input";
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "profile-add-field";
-      input.placeholder = "\u{914d}\u{7f6e}\u{540d}\u{79f0}";
-      input.maxLength = 20;
-      const confirmBtn = document.createElement("button");
-      confirmBtn.type = "button";
-      confirmBtn.className = "profile-add-confirm";
-      confirmBtn.textContent = "\u{2713}";
-      const cancelBtn = document.createElement("button");
-      cancelBtn.type = "button";
-      cancelBtn.className = "profile-add-cancel";
-      cancelBtn.textContent = "\u{00d7}";
-      wrapper.appendChild(input);
-      wrapper.appendChild(confirmBtn);
-      wrapper.appendChild(cancelBtn);
-      container.appendChild(wrapper);
-      input.focus();
-      const cleanup = () => {
-        wrapper.remove();
-        if (addBtn) addBtn.style.display = "";
-      };
-      const doAdd = async () => {
-        const name = input.value.trim();
-        cleanup();
-        if (!name) return;
-        const id = "custom-" + Date.now();
-        const profile = { id, name, shortcut: "", shortcut_mode: "hold", pre_delay_ms: 100, use_virtual_mic: true, builtin: false };
-        try {
-          await invoke("save_third_party_profile", { profile });
-          state.thirdPartyProfiles.push(profile);
-          state.thirdPartyActiveProfileId = id;
-          renderThirdPartyProfileTabs();
-          fillThirdPartyForm();
-        } catch (e) {
-          console.error("addThirdPartyProfile", e);
-        }
-      };
-      confirmBtn.addEventListener("click", doAdd);
-      cancelBtn.addEventListener("click", cleanup);
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") doAdd();
-        if (e.key === "Escape") cleanup();
-      });
+      const modal = document.getElementById("add-profile-modal");
+      const nameInput = document.getElementById("add-profile-name");
+      if (!modal || !nameInput) return;
+      nameInput.value = "";
+      modal.hidden = false;
+      nameInput.focus();
+    }
+
+    function hideAddProfileModal() {
+      const modal = document.getElementById("add-profile-modal");
+      if (modal) modal.hidden = true;
+    }
+
+    async function confirmAddProfile() {
+      const nameInput = document.getElementById("add-profile-name");
+      const name = nameInput ? nameInput.value.trim() : "";
+      if (!name) return;
+      hideAddProfileModal();
+      const id = "custom-" + Date.now();
+      const profile = { id, name, shortcut: "", shortcut_mode: "hold", pre_delay_ms: 100, use_virtual_mic: true, builtin: false };
+      try {
+        await invoke("save_third_party_profile", { profile });
+        state.thirdPartyProfiles.push(profile);
+        state.thirdPartyActiveProfileId = id;
+        renderThirdPartyProfileTabs();
+        fillThirdPartyForm();
+      } catch (e) {
+        console.error("addThirdPartyProfile", e);
+      }
     }
 
     async function deleteThirdPartyProfileById() {
@@ -2074,6 +2049,17 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     document.getElementById("vb-cable-guide-open-folder")?.addEventListener("click", openVbCableDownloadUrl);
     document.getElementById("vb-cable-guide-recheck")?.addEventListener("click", async () => {
       await checkThirdPartyDriverStatus({ showToast: true });
+    });
+    // Add Profile Modal events
+    document.getElementById("add-profile-close")?.addEventListener("click", hideAddProfileModal);
+    document.getElementById("add-profile-cancel-btn")?.addEventListener("click", hideAddProfileModal);
+    document.getElementById("add-profile-confirm-btn")?.addEventListener("click", confirmAddProfile);
+    document.getElementById("add-profile-modal")?.addEventListener("click", event => {
+      if (event.target?.id === "add-profile-modal") hideAddProfileModal();
+    });
+    document.getElementById("add-profile-name")?.addEventListener("keydown", event => {
+      if (event.key === "Enter") confirmAddProfile();
+      if (event.key === "Escape") hideAddProfileModal();
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && (state.asrConfigExpanded || state.qwen3ConfigExpanded || state.thirdPartyConfigExpanded)) {
