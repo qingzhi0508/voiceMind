@@ -2113,7 +2113,17 @@ async fn handle_audio_start(
     let third_party_keys = if asr_engine == "third_party" {
         let tp_settings = {
             let settings = settings_store.lock().await;
-            settings.get().third_party_asr.clone()
+            settings.get_active_third_party_profile().unwrap_or_else(|| {
+                crate::settings::ThirdPartyProfile {
+                    id: String::new(),
+                    name: "Third-party ASR".into(),
+                    shortcut: "Ctrl+Win".into(),
+                    shortcut_mode: "hold".into(),
+                    pre_delay_ms: 100,
+                    use_virtual_mic: true,
+                    builtin: false,
+                }
+            })
         };
 
         let mut virtual_mic_ready = true;
@@ -2592,10 +2602,9 @@ async fn handle_audio_end(
     if asr_engine == "third_party" {
         let stop_delay_ms = {
             let settings = settings_store.lock().await;
-            settings
-                .get()
-                .third_party_asr
-                .pre_delay_ms
+            settings.get_active_third_party_profile()
+                .map(|p| p.pre_delay_ms)
+                .unwrap_or(100)
                 .max(300)
                 .min(1500)
         };
@@ -2609,7 +2618,9 @@ async fn handle_audio_end(
 
         let app_name = {
             let settings = settings_store.lock().await;
-            let app_name = settings.get().third_party_asr.app_name;
+            let app_name = settings.get_active_third_party_profile()
+                .map(|p| p.name)
+                .unwrap_or_default();
             if app_name.trim().is_empty() {
                 "Third-party ASR".to_string()
             } else {

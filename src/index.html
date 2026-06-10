@@ -338,7 +338,9 @@
                   </div>
                 </div>
                 <div class="form config-form-grid">
-                  <label>&#x76ee;&#x6807;&#x8f6f;&#x4ef6;&#x540d;&#x79f0;<input id="tp-app-name" type="text" placeholder="&#x4f8b;&#x5982;&#xff1a;&#x5fae;&#x4fe1;&#x3001;&#x8baf;&#x98de;&#x8f93;&#x5165;&#x6cd5;"></label>
+                  <!-- Profile tabs -->
+                  <div id="tp-profile-tabs" class="profile-tabs config-field-wide"></div>
+                  <label class="config-field-wide">&#x5f55;&#x97f3;&#x5feb;&#x6377;&#x952e;&#xff08;&#x6309;&#x4f4f;&#x8bf4;&#x8bdd;&#xff09;
                   <label class="config-field-wide">&#x5f55;&#x97f3;&#x5feb;&#x6377;&#x952e;&#xff08;&#x6309;&#x4f4f;&#x8bf4;&#x8bdd;&#xff09;
                     <div class="config-inline-control">
                       <input id="tp-shortcut" type="text" placeholder="&#x70b9;&#x51fb;&#x5f55;&#x5236;&#x6309;&#x94ae;&#xff0c;&#x6309;&#x4e0b;&#x7ec4;&#x5408;&#x952e;">
@@ -370,10 +372,10 @@
                       <span id="tp-toggle-thumb" style="position:absolute;top:2px;width:20px;height:20px;background:#fff;border-radius:50%;transition:left .2s;right:2px"></span>
                     </label>
                   </div>
-                </div>
-                <div class="toolbar">
-                  <button id="save-third-party-config" class="btn primary" type="button">&#x4fdd;&#x5b58;&#x914d;&#x7f6e;</button>
-                </div>
+                  <div class="config-field-wide" style="display:flex;justify-content:flex-end;gap:8px">
+                    <button id="tp-delete-profile" class="btn secondary compact" type="button" style="display:none">&#x5220;&#x9664;&#x6b64;&#x914d;&#x7f6e;</button>
+                    <button id="save-third-party-config" class="btn primary compact" type="button">&#x4fdd;&#x5b58;&#x914d;&#x7f6e;</button>
+                  </div>
               </div>
 
             </div>

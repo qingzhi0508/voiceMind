@@ -39,4 +39,6 @@ export const state = {
   thirdPartyConfigExpanded: false,
   thirdPartyDriverStatus: null,
   thirdPartyDriverChecking: false,
+  thirdPartyProfiles: [],
+  thirdPartyActiveProfileId: '',
 };

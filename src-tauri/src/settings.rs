@@ -54,6 +54,12 @@ pub struct Settings {
     #[serde(default)]
     pub third_party_asr: ThirdPartyAsrSettings,
     #[serde(default)]
+    pub third_party_asr_profiles: Vec<ThirdPartyProfile>,
+    #[serde(default)]
+    pub third_party_active_profile_id: String,
+    #[serde(default = "default_true")]
+    pub third_party_enabled: bool,
+    #[serde(default)]
     pub ble_active: bool,
     #[serde(default)]
     pub data_dir: Option<String>,
@@ -156,6 +162,53 @@ impl Default for ThirdPartyAsrSettings {
     }
 }
 
+// ── Third-party ASR profile (multi-app support) ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThirdPartyProfile {
+    pub id: String,
+    pub name: String,
+    pub shortcut: String,
+    pub shortcut_mode: String,
+    pub pre_delay_ms: u64,
+    pub use_virtual_mic: bool,
+    pub builtin: bool,
+}
+
+impl ThirdPartyProfile {
+    pub fn builtin_defaults() -> Vec<Self> {
+        vec![
+            Self {
+                id: "builtin-wechat".into(),
+                name: "\u{5fae}\u{4fe1}".into(),
+                shortcut: "Ctrl+Win".into(),
+                shortcut_mode: "hold".into(),
+                pre_delay_ms: 100,
+                use_virtual_mic: true,
+                builtin: true,
+            },
+            Self {
+                id: "builtin-sogou".into(),
+                name: "\u{641c}\u{72d7}".into(),
+                shortcut: "Ctrl+Shift+S".into(),
+                shortcut_mode: "hold".into(),
+                pre_delay_ms: 100,
+                use_virtual_mic: true,
+                builtin: true,
+            },
+            Self {
+                id: "builtin-doubao".into(),
+                name: "\u{8c46}\u{5305}".into(),
+                shortcut: "Ctrl+J".into(),
+                shortcut_mode: "hold".into(),
+                pre_delay_ms: 100,
+                use_virtual_mic: true,
+                builtin: true,
+            },
+        ]
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -179,6 +232,9 @@ impl Default for Settings {
             onboarding_completed: false,
             virtual_mic: VirtualMicSettings::default(),
             third_party_asr: ThirdPartyAsrSettings::default(),
+            third_party_asr_profiles: vec![],
+            third_party_active_profile_id: String::new(),
+            third_party_enabled: true,
             ble_active: false,
             data_dir: None,
         }
@@ -210,6 +266,39 @@ impl SettingsStore {
             if let Ok(settings) = serde_json::from_str::<Settings>(&data) {
                 self.settings = settings;
             }
+        }
+        self.migrate_third_party_profiles();
+    }
+
+    /// Migrate from the old single ThirdPartyAsrSettings to the new multi-profile system.
+    fn migrate_third_party_profiles(&mut self) {
+        if !self.settings.third_party_asr_profiles.is_empty() {
+            return; // already migrated
+        }
+
+        let old = &self.settings.third_party_asr;
+
+        // Create a migrated profile from old settings (only if old has non-default data)
+        let migrated = ThirdPartyProfile {
+            id: "migrated".into(),
+            name: if old.app_name.is_empty() {
+                "\u{5fae}\u{4fe1}".into()
+            } else {
+                old.app_name.clone()
+            },
+            shortcut: old.shortcut.clone(),
+            shortcut_mode: old.shortcut_mode.clone(),
+            pre_delay_ms: old.pre_delay_ms,
+            use_virtual_mic: old.use_virtual_mic,
+            builtin: false,
+        };
+
+        self.settings.third_party_asr_profiles = vec![migrated];
+        self.settings.third_party_active_profile_id = "migrated".into();
+        self.settings.third_party_enabled = old.enabled;
+
+        if let Err(e) = self.save() {
+            tracing::warn!("Failed to persist third-party profile migration: {}", e);
         }
     }
 
@@ -272,6 +361,70 @@ impl SettingsStore {
 
     pub fn set_ble_active(&mut self, active: bool) -> Result<(), String> {
         self.settings.ble_active = active;
+        self.save()
+    }
+
+    // ── Third-party profile helpers ──
+
+    pub fn get_third_party_profiles(&self) -> (Vec<ThirdPartyProfile>, String, bool) {
+        let profiles = if self.settings.third_party_asr_profiles.is_empty() {
+            ThirdPartyProfile::builtin_defaults()
+        } else {
+            self.settings.third_party_asr_profiles.clone()
+        };
+        let active_id = if self.settings.third_party_active_profile_id.is_empty() {
+            profiles.first().map(|p| p.id.clone()).unwrap_or_default()
+        } else {
+            self.settings.third_party_active_profile_id.clone()
+        };
+        (profiles, active_id, self.settings.third_party_enabled)
+    }
+
+    pub fn get_active_third_party_profile(&self) -> Option<ThirdPartyProfile> {
+        let (profiles, active_id, _) = self.get_third_party_profiles();
+        profiles.into_iter().find(|p| p.id == active_id)
+    }
+
+    pub fn save_third_party_profile(&mut self, profile: ThirdPartyProfile) -> Result<(), String> {
+        if profile.name.trim().is_empty() {
+            return Err("Profile name cannot be empty".into());
+        }
+        let profiles = &mut self.settings.third_party_asr_profiles;
+        if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile;
+        } else {
+            profiles.push(profile);
+        }
+        self.save()
+    }
+
+    pub fn delete_third_party_profile(&mut self, id: &str) -> Result<(), String> {
+        let profiles = &mut self.settings.third_party_asr_profiles;
+        let target = profiles.iter().find(|p| p.id == id);
+        match target {
+            Some(p) if p.builtin => Err("Cannot delete built-in profile".into()),
+            Some(_) => {
+                profiles.retain(|p| p.id != id);
+                if self.settings.third_party_active_profile_id == id {
+                    self.settings.third_party_active_profile_id =
+                        profiles.first().map(|p| p.id.clone()).unwrap_or_default();
+                }
+                self.save()
+            }
+            None => Err("Profile not found".into()),
+        }
+    }
+
+    pub fn set_active_third_party_profile(&mut self, id: &str) -> Result<(), String> {
+        if !self.settings.third_party_asr_profiles.iter().any(|p| p.id == id) {
+            return Err("Profile not found".into());
+        }
+        self.settings.third_party_active_profile_id = id.to_string();
+        self.save()
+    }
+
+    pub fn set_third_party_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        self.settings.third_party_enabled = enabled;
         self.save()
     }
 

@@ -162,6 +162,54 @@
   gap: var(--space-md) 14px;
 }
 .config-field-wide { grid-column: 1 / -1; }
+.profile-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.profile-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-secondary, #f5f5f5);
+  color: var(--text-secondary, #666);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  user-select: none;
+}
+.profile-tab:hover {
+  background: var(--surface-hover, #eee);
+  border-color: var(--text-tertiary, #aaa);
+}
+.profile-tab.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.profile-tab.active .profile-tab-lock { filter: brightness(2); }
+.profile-tab-lock { font-size: 10px; opacity: 0.7; }
+.profile-tab-add {
+  padding: 5px 12px;
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--text-tertiary, #999);
+  font-size: 15px;
+  font-weight: 400;
+}
+.profile-tab-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}
 .config-inline-control {
   display: flex;
   gap: var(--space-sm);

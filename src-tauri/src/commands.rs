@@ -930,10 +930,20 @@ pub async fn recognize_history_third_party(
         record.audio_path.ok_or_else(|| "History record has no audio file".to_string())?
     };
 
-    // 2. Read third-party settings
+    // 2. Read third-party active profile
     let tp_settings = {
         let settings = state.settings_store.lock().await;
-        settings.get().third_party_asr.clone()
+        settings.get_active_third_party_profile().unwrap_or_else(|| {
+            crate::settings::ThirdPartyProfile {
+                id: String::new(),
+                name: "Third-party ASR".into(),
+                shortcut: "Ctrl+Win".into(),
+                shortcut_mode: "hold".into(),
+                pre_delay_ms: 100,
+                use_virtual_mic: true,
+                builtin: false,
+            }
+        })
     };
 
     if tp_settings.shortcut.is_empty() {
@@ -2381,6 +2391,62 @@ pub async fn save_third_party_settings(
     settings.third_party_asr.use_virtual_mic = config.use_virtual_mic;
     store.update(settings)?;
     tracing::info!("Third-party ASR settings saved");
+    Ok(())
+}
+
+// ── Third-party ASR profile commands (multi-app) ──
+
+
+#[derive(serde::Serialize)]
+pub struct ThirdPartyProfilesResponse {
+    pub profiles: Vec<crate::settings::ThirdPartyProfile>,
+    pub active_id: String,
+    pub enabled: bool,
+}
+
+#[tauri::command]
+pub async fn get_third_party_profiles(
+    state: State<'_, AppState>,
+) -> Result<ThirdPartyProfilesResponse, String> {
+    let store = state.settings_store.lock().await;
+    let (profiles, active_id, enabled) = store.get_third_party_profiles();
+    Ok(ThirdPartyProfilesResponse { profiles, active_id, enabled })
+}
+
+#[tauri::command]
+pub async fn save_third_party_profile(
+    state: State<'_, AppState>,
+    profile: crate::settings::ThirdPartyProfile,
+) -> Result<(), String> {
+    // Validate shortcut if provided
+    if !profile.shortcut.is_empty() {
+        crate::injection::parse_shortcut(&profile.shortcut)?;
+    }
+    let mut store = state.settings_store.lock().await;
+    store.save_third_party_profile(profile)?;
+    tracing::info!("Third-party ASR profile saved");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_third_party_profile(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut store = state.settings_store.lock().await;
+    store.delete_third_party_profile(&id)?;
+    tracing::info!("Third-party ASR profile deleted: {}", id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_active_third_party_profile(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut store = state.settings_store.lock().await;
+    store.set_active_third_party_profile(&id)?;
+    tracing::info!("Third-party ASR active profile set: {}", id);
     Ok(())
 }
 

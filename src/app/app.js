@@ -1077,20 +1077,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.asrConfigured = isCloudConfigured(s);
         state.thirdPartyConfigured = Boolean(s.third_party_asr && s.third_party_asr.shortcut);
         if (s.third_party_asr) {
-          const tp = s.third_party_asr;
-          const appNameEl = document.getElementById("tp-app-name");
-          const shortcutEl = document.getElementById("tp-shortcut");
-          const delayEl = document.getElementById("tp-pre-delay");
-          const delayValueEl = document.getElementById("tp-pre-delay-value");
-          const modeEl = document.getElementById("tp-shortcut-mode");
-          const vmicEl = document.getElementById("tp-use-virtual-mic");
-          if (appNameEl) appNameEl.value = tp.app_name || "";
-          if (shortcutEl) shortcutEl.value = tp.shortcut || "";
-          if (delayEl) delayEl.value = String(tp.pre_delay_ms || 300);
-          if (delayValueEl) delayValueEl.textContent = `${tp.pre_delay_ms || 300} ms`;
-          if (modeEl) modeEl.value = tp.shortcut_mode || "hold";
-          if (vmicEl) vmicEl.checked = tp.use_virtual_mic !== false;
-          updateThirdPartyToggle(tp.use_virtual_mic !== false);
+          updateThirdPartyToggle(s.third_party_asr.use_virtual_mic !== false);
         }
         const cloudEl = document.getElementById("engine-status-cloud");
         if (state.asrConfigured) { cloudEl.textContent = t("speech.configured"); cloudEl.className = "engine-status available"; }
@@ -1312,25 +1299,120 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     async function loadThirdPartySettings() {
       if (!state.isTauri) return;
       try {
-        const tp = await invoke("get_third_party_settings");
-        const appNameEl = document.getElementById("tp-app-name");
-        const shortcutEl = document.getElementById("tp-shortcut");
-        const delayEl = document.getElementById("tp-pre-delay");
-        const delayValueEl = document.getElementById("tp-pre-delay-value");
-        const modeEl = document.getElementById("tp-shortcut-mode");
-        const vmicEl = document.getElementById("tp-use-virtual-mic");
-        if (appNameEl) appNameEl.value = tp.app_name || "";
-        if (shortcutEl) shortcutEl.value = tp.shortcut || "";
-        if (delayEl) delayEl.value = String(tp.pre_delay_ms || 300);
-        if (delayValueEl) delayValueEl.textContent = `${tp.pre_delay_ms || 300} ms`;
-        if (modeEl) modeEl.value = tp.shortcut_mode || "hold";
-        if (vmicEl) vmicEl.checked = tp.use_virtual_mic !== false;
-        updateThirdPartyToggle(tp.use_virtual_mic !== false);
+        const result = await invoke("get_third_party_profiles");
+        state.thirdPartyProfiles = result.profiles || [];
+        state.thirdPartyActiveProfileId = result.active_id || '';
+        renderThirdPartyProfileTabs();
+        fillThirdPartyForm();
         await checkThirdPartyDriverStatus();
-        state.thirdPartyConfigured = Boolean(tp.shortcut && tp.shortcut.length > 0);
+        state.thirdPartyConfigured = state.thirdPartyProfiles.length > 0;
         renderEngineSelection();
       } catch (e) {
         console.error("loadThirdPartySettings", e);
+      }
+    }
+
+    function renderThirdPartyProfileTabs() {
+      const container = document.getElementById("tp-profile-tabs");
+      if (!container) return;
+      container.innerHTML = "";
+      state.thirdPartyProfiles.forEach(profile => {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.className = "profile-tab" + (profile.id === state.thirdPartyActiveProfileId ? " active" : "");
+        tab.dataset.profileId = profile.id;
+        tab.textContent = profile.name;
+        if (profile.builtin) {
+          const lock = document.createElement("span");
+          lock.className = "profile-tab-lock";
+          lock.textContent = " \u{1f512}";
+          tab.appendChild(lock);
+        }
+        tab.addEventListener("click", () => switchThirdPartyProfile(profile.id));
+        container.appendChild(tab);
+      });
+      // Add button
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "profile-tab profile-tab-add";
+      addBtn.textContent = "+";
+      addBtn.addEventListener("click", addThirdPartyProfile);
+      container.appendChild(addBtn);
+      // Update delete button visibility
+      updateDeleteButtonVisibility();
+    }
+
+    function updateDeleteButtonVisibility() {
+      const btn = document.getElementById("tp-delete-profile");
+      if (!btn) return;
+      const active = state.thirdPartyProfiles.find(p => p.id === state.thirdPartyActiveProfileId);
+      btn.style.display = (active && !active.builtin) ? "" : "none";
+    }
+
+    function fillThirdPartyForm() {
+      const profile = state.thirdPartyProfiles.find(p => p.id === state.thirdPartyActiveProfileId);
+      if (!profile) return;
+      const shortcutEl = document.getElementById("tp-shortcut");
+      const delayEl = document.getElementById("tp-pre-delay");
+      const delayValueEl = document.getElementById("tp-pre-delay-value");
+      const modeEl = document.getElementById("tp-shortcut-mode");
+      const vmicEl = document.getElementById("tp-use-virtual-mic");
+      if (shortcutEl) shortcutEl.value = profile.shortcut || "";
+      if (delayEl) delayEl.value = String(profile.pre_delay_ms ?? 100);
+      if (delayValueEl) delayValueEl.textContent = `${profile.pre_delay_ms ?? 100} ms`;
+      if (modeEl) modeEl.value = profile.shortcut_mode || "hold";
+      if (vmicEl) vmicEl.checked = profile.use_virtual_mic !== false;
+      updateThirdPartyToggle(profile.use_virtual_mic !== false);
+    }
+
+    async function switchThirdPartyProfile(id) {
+      try {
+        await invoke("set_active_third_party_profile", { id });
+        state.thirdPartyActiveProfileId = id;
+        renderThirdPartyProfileTabs();
+        fillThirdPartyForm();
+      } catch (e) {
+        console.error("switchThirdPartyProfile", e);
+      }
+    }
+
+    async function addThirdPartyProfile() {
+      const name = prompt("\u{8f93}\u{5165}\u{65b0}\u{914d}\u{7f6e}\u{540d}\u{79f0}：");
+      if (!name || !name.trim()) return;
+      const id = "custom-" + Date.now();
+      const profile = {
+        id,
+        name: name.trim(),
+        shortcut: "",
+        shortcut_mode: "hold",
+        pre_delay_ms: 100,
+        use_virtual_mic: true,
+        builtin: false,
+      };
+      try {
+        await invoke("save_third_party_profile", { profile });
+        state.thirdPartyProfiles.push(profile);
+        state.thirdPartyActiveProfileId = id;
+        renderThirdPartyProfileTabs();
+        fillThirdPartyForm();
+      } catch (e) {
+        console.error("addThirdPartyProfile", e);
+      }
+    }
+
+    async function deleteThirdPartyProfileById() {
+      const id = state.thirdPartyActiveProfileId;
+      const profile = state.thirdPartyProfiles.find(p => p.id === id);
+      if (!profile || profile.builtin) return;
+      if (!confirm(`\u{786e}\u{5b9a}\u{5220}\u{9664}\u{914d}\u{7f6e} "${profile.name}" \u{ff1f}`)) return;
+      try {
+        await invoke("delete_third_party_profile", { id });
+        state.thirdPartyProfiles = state.thirdPartyProfiles.filter(p => p.id !== id);
+        state.thirdPartyActiveProfileId = state.thirdPartyProfiles[0]?.id || "";
+        renderThirdPartyProfileTabs();
+        fillThirdPartyForm();
+      } catch (e) {
+        console.error("deleteThirdPartyProfile", e);
       }
     }
 
@@ -1789,15 +1871,16 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         updateSpeechEngineActions();
       });
     }
-    // Third-party config save
+    // Third-party config save (profile-based)
     document.getElementById("save-third-party-config")?.addEventListener("click", async () => {
-      const appName = document.getElementById("tp-app-name")?.value || "";
+      const activeProfile = state.thirdPartyProfiles.find(p => p.id === state.thirdPartyActiveProfileId);
+      if (!activeProfile) return;
       const shortcut = document.getElementById("tp-shortcut")?.value || "";
       const shortcutMode = document.getElementById("tp-shortcut-mode")?.value || "hold";
-      const preDelay = parseInt(document.getElementById("tp-pre-delay")?.value || "300");
+      const preDelay = parseInt(document.getElementById("tp-pre-delay")?.value || "100");
       const useVirtualMic = document.getElementById("tp-use-virtual-mic")?.checked !== false;
       if (!shortcut.trim()) {
-        toast("\u8bf7\u5148\u8bbe\u7f6e\u5f55\u97f3\u5feb\u6377\u952e");
+        toast("请先设置录音快捷键");
         return;
       }
       try {
@@ -1811,17 +1894,26 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             return;
           }
         }
-        await invoke("save_third_party_settings", {
-          config: { enabled: true, app_name: appName, shortcut, shortcut_mode: shortcutMode, pre_delay_ms: preDelay, use_virtual_mic: useVirtualMic }
-        });
+        const updatedProfile = {
+          ...activeProfile,
+          shortcut,
+          shortcut_mode: shortcutMode,
+          pre_delay_ms: preDelay,
+          use_virtual_mic: useVirtualMic,
+        };
+        await invoke("save_third_party_profile", { profile: updatedProfile });
+        const idx = state.thirdPartyProfiles.findIndex(p => p.id === activeProfile.id);
+        if (idx >= 0) state.thirdPartyProfiles[idx] = updatedProfile;
         state.thirdPartyConfigured = true;
         renderEngineSelection();
         closeEngineConfig();
-        toast("\u7b2c\u4e09\u65b9\u8bed\u97f3\u8bc6\u522b\u914d\u7f6e\u5df2\u4fdd\u5b58");
-      } catch (e) {
-        toast(`\u4fdd\u5b58\u5931\u8d25: ${e}`);
+        toast("第三方语音识别配置已保存");
+      } catch (err) {
+        toast("保存失败: " + err);
       }
     });
+    // Third-party delete profile
+    document.getElementById("tp-delete-profile")?.addEventListener("click", deleteThirdPartyProfileById);
     // Third-party shortcut recording (polling-based)
     const recordBtn = document.getElementById("tp-record-shortcut");
     if (recordBtn) {
