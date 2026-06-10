@@ -333,7 +333,7 @@
                     </div>
                   </div>
                   <div class="driver-status-actions">
-                    <button id="tp-driver-open-official" class="btn secondary compact" type="button">打开官方页面</button>
+                    <button id="tp-driver-open-official" class="btn secondary compact" type="button">下载 VB-Cable</button>
                     <button id="tp-driver-recheck" class="btn secondary compact" type="button">重新检测</button>
                   </div>
                 </div>
@@ -597,6 +597,36 @@
           <button id="onboarding-next" class="btn primary">下一步</button>
           <button id="onboarding-finish" class="btn primary" hidden>完成</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="vb-cable-guide-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog vb-cable-guide-dialog" role="dialog" aria-modal="true" aria-labelledby="vb-cable-guide-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="vb-cable-guide-title">VB-Cable &#x5b89;&#x88c5;&#x6307;&#x5357;</h3>
+          <p>VoiceMind &#x4f1a;&#x7528;&#x672c;&#x673a;&#x6d4f;&#x89c8;&#x5668;&#x6253;&#x5f00; VB-Audio &#x5b98;&#x65b9;&#x4e0b;&#x8f7d;&#x94fe;&#x63a5;&#xff0c;&#x4e0b;&#x8f7d;&#x5b8c;&#x6210;&#x540e;&#x8bf7;&#x6309;&#x4e0b;&#x9762;&#x6b65;&#x9aa4;&#x624b;&#x52a8;&#x5b8c;&#x6210;&#x5b89;&#x88c5;&#x3002;</p>
+        </div>
+        <button id="vb-cable-guide-close" class="btn ghost compact modal-close" type="button">&#x5173;&#x95ed;</button>
+      </div>
+      <div class="vb-cable-guide-body">
+        <div class="vb-cable-guide-path">
+          <span>&#x5b98;&#x65b9;&#x4e0b;&#x8f7d;&#x94fe;&#x63a5;</span>
+          <code id="vb-cable-guide-path">-</code>
+        </div>
+        <ol class="vb-cable-guide-steps">
+          <li>&#x6d4f;&#x89c8;&#x5668;&#x4e0b;&#x8f7d;&#x5b8c;&#x6210;&#x540e;&#xff0c;&#x6253;&#x5f00;&#x6d4f;&#x89c8;&#x5668;&#x7684;&#x4e0b;&#x8f7d;&#x76ee;&#x5f55;&#xff0c;&#x627e;&#x5230; <strong>VBCABLE_Driver_Pack45.zip</strong>&#x3002;</li>
+          <li>&#x89e3;&#x538b;&#x8be5; ZIP &#x6587;&#x4ef6;&#xff0c;&#x5728;&#x89e3;&#x538b;&#x540e;&#x7684;&#x6587;&#x4ef6;&#x5939;&#x4e2d;&#x627e;&#x5230; <strong>VBCABLE_Setup_x64.exe</strong>&#x3002;</li>
+          <li>&#x53f3;&#x952e; <strong>VBCABLE_Setup_x64.exe</strong>&#xff0c;&#x9009;&#x62e9;&#x300c;&#x4ee5;&#x7ba1;&#x7406;&#x5458;&#x8eab;&#x4efd;&#x8fd0;&#x884c;&#x300d;&#x3002;</li>
+          <li>&#x5728; Windows UAC &#x5f39;&#x7a97;&#x4e2d;&#x70b9;&#x51fb;&#x300c;&#x662f;&#x300d;&#xff0c;&#x6253;&#x5f00; VB-Audio &#x5b98;&#x65b9;&#x5b89;&#x88c5;&#x5668;&#x3002;</li>
+          <li>&#x5728;&#x5b89;&#x88c5;&#x5668;&#x4e2d;&#x70b9;&#x51fb; <strong>Install Driver</strong> / <strong>Install</strong>&#xff0c;&#x6309;&#x63d0;&#x793a;&#x5b8c;&#x6210;&#x5b89;&#x88c5;&#x3002;</li>
+          <li>&#x5982;&#x679c;&#x5b89;&#x88c5;&#x5668;&#x63d0;&#x793a;&#xff0c;&#x8bf7;&#x91cd;&#x542f; Windows&#xff1b;&#x56de;&#x5230; VoiceMind &#x540e;&#x70b9;&#x51fb;&#x300c;&#x91cd;&#x65b0;&#x68c0;&#x6d4b;&#x300d;&#x3002;</li>
+        </ol>
+      </div>
+      <div class="toolbar vb-cable-guide-actions">
+        <button id="vb-cable-guide-open-folder" class="btn primary" type="button">&#x91cd;&#x65b0;&#x6253;&#x5f00;&#x4e0b;&#x8f7d;&#x94fe;&#x63a5;</button>
+        <button id="vb-cable-guide-recheck" class="btn secondary" type="button">&#x91cd;&#x65b0;&#x68c0;&#x6d4b;</button>
       </div>
     </div>
   </div>

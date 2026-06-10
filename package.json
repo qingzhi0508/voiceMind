@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "check:macos-plist": "node scripts/check-macos-privacy-plist.mjs",
     "check:permissions-ui": "node scripts/check-permissions-ui.mjs",
+    "driver:attestation": "powershell -ExecutionPolicy Bypass -File ./scripts/prepare-driver-attestation.ps1",
     "tauri": "tauri",
     "release:github": "powershell -ExecutionPolicy Bypass -File ./scripts/publish-github-release.ps1",
     "release:github:mac": "bash ./scripts/publish-github-release.sh"

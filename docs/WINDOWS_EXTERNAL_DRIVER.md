@@ -2,12 +2,19 @@
 
 VoiceMind's Windows External speech mode can forward phone audio to a third-party speech app through a virtual audio cable. The short-term commercial delivery path uses VB-Audio Virtual Cable as an optional third-party dependency, but VoiceMind must not silently install or bundle it into the app installer without written authorization from VB-Audio.
 
+The long-term Windows delivery path is a self-owned Microsoft-signed `VoiceMind Mic` virtual
+microphone driver. See `docs/WINDOWS_ATTESTATION_SIGNING.md` for the first production signing
+workflow.
+
 ## Delivery Policy
 
 - Do not integrate VB-CABLE into the VoiceMind NSIS/WiX installer.
-- Do not run `VBCABLE_Setup.exe`, `VBCABLE_Setup_x64.exe`, or `pnputil /add-driver` from VoiceMind.
+- Do not silently run `VBCABLE_Setup.exe`, `VBCABLE_Setup_x64.exe`, or `pnputil /add-driver` from VoiceMind.
 - Do not request elevation for third-party driver installation from inside VoiceMind.
-- Do link users to the official VB-Audio page: https://vb-audio.com/Cable/
+- Do allow a user-confirmed helper flow that opens the official VB-Audio ZIP download in the
+  user's browser and shows a manual installation guide.
+- Do link users to the official VB-Audio download/page. The current download button opens:
+  https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip
 - Do detect whether the virtual cable is present before enabling the External workflow.
 - Do tell users that VB-Audio Virtual Cable is third-party software and must be installed manually under its own license terms.
 
@@ -16,8 +23,9 @@ VoiceMind's Windows External speech mode can forward phone audio to a third-part
 1. User opens Speech > Third-party Speech Recognition (External).
 2. VoiceMind checks local audio input/output devices for VB-CABLE names such as `CABLE Input`, `CABLE Output`, `VB-Audio`, or `VB-CABLE`.
 3. If detected, VoiceMind allows saving External settings with virtual mic enabled.
-4. If missing, VoiceMind shows an official download button and manual instructions.
-5. User downloads the original package from VB-Audio, extracts it, runs the official setup as administrator, reboots if requested, then clicks Recheck in VoiceMind.
+4. If missing, VoiceMind shows a user-confirmed `Download VB-Cable` button.
+5. User confirms the download. VoiceMind opens the official VB-Audio ZIP link in the local browser and shows an installation guide.
+6. User downloads the ZIP in the browser, extracts it manually, runs `VBCABLE_Setup_x64.exe` as administrator, finishes the official installer, reboots if requested, then clicks Recheck in VoiceMind.
 
 ## Supported Windows Scope
 

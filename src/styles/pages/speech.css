@@ -418,6 +418,42 @@ button.engine-status:hover { filter: brightness(1.08); transform: scale(1.04); }
   line-height: 1.5;
 }
 .modal-close { flex-shrink: 0; }
+.vb-cable-guide-dialog { width: min(720px, 100%); }
+.vb-cable-guide-body {
+  display: grid;
+  gap: var(--space-lg);
+}
+.vb-cable-guide-path {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.vb-cable-guide-path span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.vb-cable-guide-path code {
+  overflow-wrap: anywhere;
+  color: var(--title);
+  font-size: 12px;
+}
+.vb-cable-guide-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 22px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.vb-cable-guide-steps strong { color: var(--title); }
+.vb-cable-guide-actions {
+  justify-content: flex-end;
+  margin-top: var(--space-lg);
+}
 
 /* Responsive */
 @media (max-width: 600px) {

@@ -112,12 +112,28 @@ const btnUserGuide = document.getElementById("btn-user-guide");
 const btnToggleLog = document.getElementById("btn-toggle-log");
 const logPanel = document.getElementById("log-panel");
 const RELEASES_URL = "https://github.com/qingzhi0508/VoiceMind/releases";
-const VB_CABLE_OFFICIAL_URL = "https://vb-audio.com/Cable/";
+const VB_CABLE_OFFICIAL_URL = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
 const IS_PREVIEW_MAC = navigator.userAgent.includes("Mac");
 
 const historyAudioCache = new Map();
 const historyAudioElements = new Map();
 const historyAudioRecognizing = new Set();
+
+function showVbCableInstallGuide(result = {}) {
+  const modal = document.getElementById("vb-cable-guide-modal");
+  const pathLabel = document.getElementById("vb-cable-guide-path");
+  if (pathLabel) pathLabel.textContent = result.official_url || VB_CABLE_OFFICIAL_URL;
+  if (modal) modal.hidden = false;
+}
+
+function hideVbCableInstallGuide() {
+  const modal = document.getElementById("vb-cable-guide-modal");
+  if (modal) modal.hidden = true;
+}
+
+function openVbCableDownloadUrl() {
+  shellOpen(VB_CABLE_OFFICIAL_URL);
+}
 
 function formatAudioBytes(bytes) {
   const value = Number(bytes || 0);
@@ -464,6 +480,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (officialBtn) {
     officialBtn.hidden = !hasOfficialUrl;
     officialBtn.dataset.url = officialUrl;
+    officialBtn.textContent = isMac ? "打开官方页面" : "下载 VB-Cable";
   }
   if (recheckBtn) recheckBtn.disabled = false;
 
@@ -486,6 +503,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
     title.textContent = `已检测到 ${driverName}`;
     desc.textContent = status.message || "第三方识别软件可以选择对应的虚拟麦克风作为输入。";
     if (vmicEl) vmicEl.disabled = false;
+    if (officialBtn && !isMac) officialBtn.hidden = true;
     return;
   }
 
@@ -495,7 +513,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (isMac) {
     desc.textContent = "请在「关于」页面安装 VoiceMind Mic 驱动，安装完成后回到这里重新检测。";
   } else {
-    desc.textContent = "VoiceMind 不会静默安装第三方驱动。请打开官方页面下载原始安装包，解压后以管理员身份运行官方安装程序，按提示重启，再回到这里重新检测。";
+    desc.textContent = "点击下载按钮后，VoiceMind 会用浏览器打开 VB-Audio 官方 ZIP 下载链接，并弹出安装教程。下载完成后请手动解压，运行官方安装器，完成后重启并重新检测。";
   }
   if (vmicEl) vmicEl.disabled = false;
 }
@@ -1869,13 +1887,30 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     document.getElementById("tp-use-virtual-mic")?.addEventListener("change", e => {
       updateThirdPartyToggle(e.target.checked);
     });
-    document.getElementById("tp-driver-open-official")?.addEventListener("click", () => {
-      const url = document.getElementById("tp-driver-open-official")?.dataset.url || "";
+    document.getElementById("tp-driver-open-official")?.addEventListener("click", async () => {
+      const btn = document.getElementById("tp-driver-open-official");
+      const url = btn?.dataset.url || "";
       if (!url) return;
+      if (url.includes("download.vb-audio.com")) {
+        const ok = confirm("VoiceMind 将使用本机浏览器打开 VB-Audio 官方 ZIP 下载链接。\n\n下载完成后，请在浏览器的下载目录中找到 VBCABLE_Driver_Pack45.zip，手动解压，然后按安装教程运行官方安装器。\n\n是否继续？");
+        if (!ok) return;
+        shellOpen(url);
+        showVbCableInstallGuide({ official_url: url });
+        toast("已打开 VB-Audio 官方下载链接，请按教程完成安装");
+        return;
+      }
       shellOpen(url);
     });
     document.getElementById("tp-driver-recheck")?.addEventListener("click", () => {
       checkThirdPartyDriverStatus({ showToast: true });
+    });
+    document.getElementById("vb-cable-guide-close")?.addEventListener("click", hideVbCableInstallGuide);
+    document.getElementById("vb-cable-guide-modal")?.addEventListener("click", event => {
+      if (event.target?.id === "vb-cable-guide-modal") hideVbCableInstallGuide();
+    });
+    document.getElementById("vb-cable-guide-open-folder")?.addEventListener("click", openVbCableDownloadUrl);
+    document.getElementById("vb-cable-guide-recheck")?.addEventListener("click", async () => {
+      await checkThirdPartyDriverStatus({ showToast: true });
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && (state.asrConfigExpanded || state.qwen3ConfigExpanded || state.thirdPartyConfigExpanded)) {

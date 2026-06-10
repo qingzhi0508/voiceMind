@@ -46,6 +46,9 @@
         "type": "offlineInstaller"
       },
       "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "nsis/assets/installer-header.bmp",
+        "sidebarImage": "nsis/assets/installer-sidebar.bmp",
         "installerHooks": "nsis/installer.nsh"
       },
       "wix": {

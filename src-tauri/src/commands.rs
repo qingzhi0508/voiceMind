@@ -2148,7 +2148,8 @@ pub struct VirtualMicStatus {
 }
 
 #[cfg(windows)]
-const VB_CABLE_OFFICIAL_URL: &str = "https://vb-audio.com/Cable/";
+const VB_CABLE_OFFICIAL_URL: &str =
+    "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
 #[cfg(windows)]
 const VB_CABLE_REQUIRED_DRIVER: &str = "VB-Audio Virtual Cable";
 
@@ -2240,7 +2241,7 @@ pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtua
         } else if installed {
             "VB-Audio Virtual Cable was detected. External speech recognition can receive VoiceMind audio through the virtual cable.".to_string()
         } else {
-            "VB-Audio Virtual Cable was not detected. VoiceMind does not silently install third-party drivers; download it from the official VB-Audio page and install it manually as administrator.".to_string()
+            "VB-Audio Virtual Cable was not detected. Open the official VB-Audio ZIP download, extract it, run VBCABLE_Setup_x64.exe as administrator, reboot if prompted, then recheck in VoiceMind.".to_string()
         };
 
         return Ok(ThirdPartyVirtualAudioDriverStatus {

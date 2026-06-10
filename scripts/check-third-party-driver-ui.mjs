@@ -24,6 +24,8 @@ const checks = [
     pass: files.index.includes('id="tp-driver-status"')
       && files.index.includes('id="tp-driver-open-official"')
       && files.index.includes('id="tp-driver-recheck"')
+      && files.index.includes('id="vb-cable-guide-modal"')
+      && files.index.includes('id="vb-cable-guide-open-folder"')
       && files.index.includes("正在检查虚拟音频驱动状态"),
   },
   {
@@ -90,13 +92,19 @@ const checks = [
       && !files.app.includes("当前平台不需要 VB-Audio"),
   },
   {
-    name: "backend exposes detection command but no third-party driver installer command",
+    name: "backend exposes detection and frontend opens guided official VB-Cable download",
     pass: files.commands.includes("pub async fn check_third_party_virtual_audio_driver")
       && files.main.includes("commands::check_third_party_virtual_audio_driver")
+      && files.app.includes("showVbCableInstallGuide({ official_url: url })")
+      && files.app.includes("openVbCableDownloadUrl")
+      && files.app.includes("shellOpen(url)")
+      && !files.app.includes('invoke("prepare_vb_cable_driver")')
       && files.commands.includes('required_driver: "VoiceMind Mic".to_string()')
       && !files.commands.includes('status: "not_required"')
-      && !/install_(?:third_party|vb|virtual).*driver/i.test(files.commands)
-      && !/commands::install_(?:third_party|vb|virtual).*driver/i.test(files.main),
+      && !/pnputil\s+\/add-driver/i.test(files.commands)
+      && !/pnputil\s+\/delete-driver/i.test(files.commands)
+      && !files.commands.includes("pub async fn uninstall_vb_cable_driver")
+      && !files.main.includes("commands::uninstall_vb_cable_driver"),
   },
   {
     name: "installer and app config do not silently integrate VB-CABLE setup",
