@@ -210,6 +210,90 @@
   color: var(--accent);
   background: transparent;
 }
+.profile-add-input {
+  padding: 3px 6px;
+  gap: 4px;
+  border-color: var(--accent);
+  background: var(--input-bg, #fff);
+}
+.profile-add-field {
+  width: 80px;
+  min-width: 60px;
+  padding: 2px 6px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-family: inherit;
+  line-height: 1.4;
+}
+.profile-add-field::placeholder {
+  color: var(--text-tertiary, #bbb);
+}
+.profile-add-confirm,
+.profile-add-cancel {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+  transition: background 0.15s, color 0.15s;
+}
+.profile-add-confirm {
+  background: var(--accent);
+  color: #fff;
+}
+.profile-add-confirm:hover { filter: brightness(1.1); }
+.profile-add-cancel {
+  background: var(--surface-secondary, #f0f0f0);
+  color: var(--text-secondary);
+}
+.profile-add-cancel:hover {
+  background: var(--accent-danger);
+  color: #fff;
+}
+
+/* Delete inline confirmation */
+#tp-delete-profile[data-confirming="true"] {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+  background: rgba(214,87,69,0.08);
+  border-color: var(--accent-danger);
+  color: var(--accent-danger);
+}
+.del-confirm-label {
+  font-size: 12px;
+  font-weight: 500;
+}
+.del-confirm-yes,
+.del-confirm-no {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.del-confirm-yes {
+  background: var(--accent-danger);
+  color: #fff;
+}
+.del-confirm-yes:hover { filter: brightness(1.1); }
+.del-confirm-no {
+  background: var(--surface-secondary, #f0f0f0);
+  color: var(--text-secondary);
+}
+.del-confirm-no:hover { background: var(--border); }
 .config-inline-control {
   display: flex;
   gap: var(--space-sm);

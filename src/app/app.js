@@ -1331,12 +1331,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         tab.addEventListener("click", () => switchThirdPartyProfile(profile.id));
         container.appendChild(tab);
       });
-      // Add button
+      // Add button — toggles inline input
       const addBtn = document.createElement("button");
       addBtn.type = "button";
       addBtn.className = "profile-tab profile-tab-add";
       addBtn.textContent = "+";
-      addBtn.addEventListener("click", addThirdPartyProfile);
+      addBtn.addEventListener("click", showAddProfileInput);
       container.appendChild(addBtn);
       // Update delete button visibility
       updateDeleteButtonVisibility();
@@ -1376,44 +1376,89 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       }
     }
 
-    async function addThirdPartyProfile() {
-      const name = prompt("\u{8f93}\u{5165}\u{65b0}\u{914d}\u{7f6e}\u{540d}\u{79f0}：");
-      if (!name || !name.trim()) return;
-      const id = "custom-" + Date.now();
-      const profile = {
-        id,
-        name: name.trim(),
-        shortcut: "",
-        shortcut_mode: "hold",
-        pre_delay_ms: 100,
-        use_virtual_mic: true,
-        builtin: false,
+    function showAddProfileInput() {
+      const container = document.getElementById("tp-profile-tabs");
+      if (!container) return;
+      // Prevent duplicate inputs
+      if (container.querySelector(".profile-add-input")) return;
+      // Hide the + button
+      const addBtn = container.querySelector(".profile-tab-add");
+      if (addBtn) addBtn.style.display = "none";
+      // Create inline input
+      const wrapper = document.createElement("div");
+      wrapper.className = "profile-tab profile-add-input";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "profile-add-field";
+      input.placeholder = "\u{914d}\u{7f6e}\u{540d}\u{79f0}";
+      input.maxLength = 20;
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "profile-add-confirm";
+      confirmBtn.textContent = "\u{2713}";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "profile-add-cancel";
+      cancelBtn.textContent = "\u{00d7}";
+      wrapper.appendChild(input);
+      wrapper.appendChild(confirmBtn);
+      wrapper.appendChild(cancelBtn);
+      container.appendChild(wrapper);
+      input.focus();
+      const cleanup = () => {
+        wrapper.remove();
+        if (addBtn) addBtn.style.display = "";
       };
-      try {
-        await invoke("save_third_party_profile", { profile });
-        state.thirdPartyProfiles.push(profile);
-        state.thirdPartyActiveProfileId = id;
-        renderThirdPartyProfileTabs();
-        fillThirdPartyForm();
-      } catch (e) {
-        console.error("addThirdPartyProfile", e);
-      }
+      const doAdd = async () => {
+        const name = input.value.trim();
+        cleanup();
+        if (!name) return;
+        const id = "custom-" + Date.now();
+        const profile = { id, name, shortcut: "", shortcut_mode: "hold", pre_delay_ms: 100, use_virtual_mic: true, builtin: false };
+        try {
+          await invoke("save_third_party_profile", { profile });
+          state.thirdPartyProfiles.push(profile);
+          state.thirdPartyActiveProfileId = id;
+          renderThirdPartyProfileTabs();
+          fillThirdPartyForm();
+        } catch (e) {
+          console.error("addThirdPartyProfile", e);
+        }
+      };
+      confirmBtn.addEventListener("click", doAdd);
+      cancelBtn.addEventListener("click", cleanup);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doAdd();
+        if (e.key === "Escape") cleanup();
+      });
     }
 
     async function deleteThirdPartyProfileById() {
       const id = state.thirdPartyActiveProfileId;
       const profile = state.thirdPartyProfiles.find(p => p.id === id);
       if (!profile || profile.builtin) return;
-      if (!confirm(`\u{786e}\u{5b9a}\u{5220}\u{9664}\u{914d}\u{7f6e} "${profile.name}" \u{ff1f}`)) return;
-      try {
-        await invoke("delete_third_party_profile", { id });
-        state.thirdPartyProfiles = state.thirdPartyProfiles.filter(p => p.id !== id);
-        state.thirdPartyActiveProfileId = state.thirdPartyProfiles[0]?.id || "";
-        renderThirdPartyProfileTabs();
-        fillThirdPartyForm();
-      } catch (e) {
-        console.error("deleteThirdPartyProfile", e);
-      }
+      const deleteBtn = document.getElementById("tp-delete-profile");
+      if (!deleteBtn || deleteBtn.dataset.confirming === "true") return;
+      const originalHTML = deleteBtn.innerHTML;
+      deleteBtn.dataset.confirming = "true";
+      const yesText = (typeof i18n !== "undefined" && i18n.t) ? (i18n.t("confirm") || "\u{786e}\u{5b9a}") : "\u{786e}\u{5b9a}";
+      const noText = (typeof i18n !== "undefined" && i18n.t) ? (i18n.t("cancel") || "\u{53d6}\u{6d88}") : "\u{53d6}\u{6d88}";
+      deleteBtn.innerHTML = `<span class="del-confirm-label">\u{786e}\u{5b9a}\u{5220}\u{9664}\u{ff1f}</span><span class="del-confirm-yes">${yesText}</span><span class="del-confirm-no">${noText}</span>`;
+      const reset = () => { deleteBtn.innerHTML = originalHTML; deleteBtn.dataset.confirming = "false"; };
+      deleteBtn.querySelector(".del-confirm-yes").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        reset();
+        try {
+          await invoke("delete_third_party_profile", { id });
+          state.thirdPartyProfiles = state.thirdPartyProfiles.filter(p => p.id !== id);
+          state.thirdPartyActiveProfileId = state.thirdPartyProfiles[0]?.id || "";
+          renderThirdPartyProfileTabs();
+          fillThirdPartyForm();
+        } catch (err) {
+          console.error("deleteThirdPartyProfile", err);
+        }
+      });
+      deleteBtn.querySelector(".del-confirm-no").addEventListener("click", (e) => { e.stopPropagation(); reset(); });
     }
 
     function updateThirdPartyToggle(checked) {
