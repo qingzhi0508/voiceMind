@@ -249,6 +249,7 @@
   display: flex;
   gap: var(--space-sm);
   align-items: center;
+  max-width: 280px;
 }
 .config-inline-control input { flex: 1; min-width: 0; }
 .config-section > .toolbar {

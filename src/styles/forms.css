@@ -122,20 +122,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-md);
+  padding: 8px 12px;
   background: var(--input-bg);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   margin-top: 4px;
+  max-width: 280px;
 }
 .config-toggle-label {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-primary);
 }
 .config-toggle-desc {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-secondary);
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 /* Third-party virtual audio driver status */
@@ -199,19 +200,20 @@
 .config-range-control {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
-  min-height: 40px;
+  gap: var(--space-sm);
+  min-height: 32px;
   padding: 0 2px;
 }
 .config-range-control input {
   flex: 1;
   min-width: 0;
+  max-width: 200px;
   accent-color: var(--accent);
 }
 .config-range-control span {
-  min-width: 60px;
+  min-width: 48px;
   text-align: right;
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
