@@ -40,48 +40,6 @@ pub fn clear_global_virtual_mic() {
 
 pub const VIRTUAL_MIC_SAMPLE_RATE: u32 = 48_000;
 
-// ── AGC (Automatic Gain Control) for virtual mic ──────────────────
-use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
-
-static AGC_GAIN_BITS: AtomicU32 = AtomicU32::new(8.0f32.to_bits());
-const AGC_TARGET_PEAK: f32 = 16000.0; // target peak in i16 units (~50% of max)
-const AGC_MIN_GAIN: f32 = 1.0;
-const AGC_MAX_GAIN: f32 = 32.0;
-const AGC_ATTACK: f32 = 0.1;  // fast attack when signal is too loud
-const AGC_DECAY: f32 = 0.005; // slow decay when signal is quiet (ramp up gain)
-
-fn agc_load_gain() -> f32 {
-    f32::from_bits(AGC_GAIN_BITS.load(AtomicOrdering::Relaxed))
-}
-
-fn agc_store_gain(g: f32) {
-    AGC_GAIN_BITS.store(g.to_bits(), AtomicOrdering::Relaxed);
-}
-
-fn agc_process(samples: &mut [i16]) {
-    let peak = samples.iter().map(|s| (*s as f32).abs()).fold(0.0f32, f32::max);
-
-    let mut gain = agc_load_gain();
-
-    if peak > 100.0 {
-        let desired_gain = AGC_TARGET_PEAK / peak;
-        let ratio = desired_gain / gain;
-        if ratio < 1.0 {
-            gain *= 1.0 + (ratio - 1.0) * AGC_ATTACK;
-        } else {
-            gain *= 1.0 + (ratio - 1.0) * AGC_DECAY;
-        }
-        gain = gain.clamp(AGC_MIN_GAIN, AGC_MAX_GAIN);
-    }
-
-    agc_store_gain(gain);
-
-    for s in samples.iter_mut() {
-        let v = *s as f32 * gain;
-        *s = v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-    }
-}
-
 /// Push PCM16 audio data to the virtual mic if active.
 /// Returns the number of bytes accepted by the virtual mic queue.
 pub fn push_to_virtual_mic(pcm: &[u8]) -> usize {
@@ -120,9 +78,6 @@ pub fn convert_pcm16_to_virtual_mic_format(pcm: &[u8], sample_rate: u32, channel
             .sum();
         mono.push((sum / channels as i32) as i16);
     }
-
-    // Apply AGC — automatically normalizes volume for virtual mic output
-    agc_process(&mut mono);
 
     if source_rate == VIRTUAL_MIC_SAMPLE_RATE {
         return pcm16_to_bytes(&mono);
