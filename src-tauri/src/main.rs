@@ -319,24 +319,6 @@ fn main() {
                 });
             }
 
-            // Auto-start BLE peripheral on launch (macOS only)
-            #[cfg(target_os = "macos")]
-            {
-                let ble_mgr = app.state::<AppState>().ble_manager.clone();
-                let ble_app_handle = app.handle().clone();
-                let ble_pairing_mgr = app.state::<AppState>().pairing_manager.clone();
-                let ble_conn_mgr = app.state::<AppState>().connection_manager.clone();
-                tauri::async_runtime::spawn(async move {
-                    ble_mgr.set_app_handle(ble_app_handle);
-                    ble_mgr.set_pairing_manager(ble_pairing_mgr);
-                    ble_mgr.set_connection_manager(ble_conn_mgr);
-                    match ble_mgr.start().await {
-                        Ok(_) => info!("BLE peripheral auto-started on launch"),
-                        Err(e) => warn!("BLE peripheral auto-start failed: {}", e),
-                    }
-                });
-            }
-
             // Initialize ASR provider if configured
             if !init_settings.asr.access_key.is_empty() {
                 let provider = asr::VolcengineProvider::new(asr::VolcengineConfig {
@@ -536,6 +518,7 @@ fn main() {
             commands::list_audio_devices,
             commands::get_third_party_settings,
             commands::check_third_party_virtual_audio_driver,
+            commands::install_voicemind_mic_driver,
             commands::save_third_party_settings,
             commands::get_third_party_profiles,
             commands::save_third_party_profile,

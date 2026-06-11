@@ -333,6 +333,7 @@
                     </div>
                   </div>
                   <div class="driver-status-actions">
+                    <button id="tp-driver-install" class="btn primary compact" type="button" style="display:none;">安装 VoiceMind Mic</button>
                     <button id="tp-driver-open-official" class="btn secondary compact" type="button">下载 VB-Cable</button>
                     <button id="tp-driver-recheck" class="btn secondary compact" type="button">重新检测</button>
                   </div>
@@ -628,6 +629,28 @@
       <div class="toolbar vb-cable-guide-actions">
         <button id="vb-cable-guide-open-folder" class="btn primary" type="button">&#x91cd;&#x65b0;&#x6253;&#x5f00;&#x4e0b;&#x8f7d;&#x94fe;&#x63a5;</button>
         <button id="vb-cable-guide-recheck" class="btn secondary" type="button">&#x91cd;&#x65b0;&#x68c0;&#x6d4b;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Profile Modal -->
+  <div id="add-profile-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog add-profile-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>添加配置</h3>
+          <p>为第三方识别创建一个新的快捷键配置。</p>
+        </div>
+        <button id="add-profile-close" class="btn ghost compact modal-close" type="button">×</button>
+      </div>
+      <div class="add-profile-body">
+        <label class="add-profile-label">配置名称
+          <input id="add-profile-name" type="text" placeholder="例如：微信、飞书" maxlength="20" autocomplete="off">
+        </label>
+      </div>
+      <div class="add-profile-footer">
+        <button id="add-profile-cancel-btn" class="btn secondary" type="button">取消</button>
+        <button id="add-profile-confirm-btn" class="btn primary" type="button">添加</button>
       </div>
     </div>
   </div>
