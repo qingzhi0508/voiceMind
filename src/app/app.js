@@ -1405,6 +1405,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       const profile = { id, name, shortcut: "", shortcut_mode: "hold", pre_delay_ms: 100, use_virtual_mic: true, builtin: false };
       try {
         await invoke("save_third_party_profile", { profile });
+        await invoke("set_active_third_party_profile", { id });
         state.thirdPartyProfiles.push(profile);
         state.thirdPartyActiveProfileId = id;
         renderThirdPartyProfileTabs();
@@ -1928,8 +1929,10 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           use_virtual_mic: useVirtualMic,
         };
         await invoke("save_third_party_profile", { profile: updatedProfile });
+        await invoke("set_active_third_party_profile", { id: updatedProfile.id });
         const idx = state.thirdPartyProfiles.findIndex(p => p.id === activeProfile.id);
         if (idx >= 0) state.thirdPartyProfiles[idx] = updatedProfile;
+        state.thirdPartyActiveProfileId = updatedProfile.id;
         state.thirdPartyConfigured = true;
         renderEngineSelection();
         closeEngineConfig();

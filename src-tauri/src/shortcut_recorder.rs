@@ -17,11 +17,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static RESULT: Mutex<Option<String>> = Mutex::new(None);
 
-/// VK codes for modifier keys
+/// VK codes for modifier keys (specific left/right only — no generic VK_CONTROL/VK_MENU/VK_SHIFT)
 const MODIFIER_VKS: &[u16] = &[
-    VK_LCONTROL.0, VK_RCONTROL.0, VK_CONTROL.0,
-    VK_LMENU.0, VK_RMENU.0, VK_MENU.0,
-    VK_LSHIFT.0, VK_RSHIFT.0, VK_SHIFT.0,
+    VK_LCONTROL.0, VK_RCONTROL.0,
+    VK_LMENU.0, VK_RMENU.0,
+    VK_LSHIFT.0, VK_RSHIFT.0,
     VK_LWIN.0, VK_RWIN.0,
 ];
 
@@ -52,16 +52,35 @@ fn all_key_codes() -> Vec<u16> {
     vks.push(VK_DOWN.0);
     vks.push(VK_LEFT.0);
     vks.push(VK_RIGHT.0);
+    // OEM keys (punctuation / symbols)
+    vks.push(VK_OEM_1.0);      // ;:
+    vks.push(VK_OEM_PLUS.0);   // =+
+    vks.push(VK_OEM_COMMA.0);  // ,<
+    vks.push(VK_OEM_MINUS.0);  // -_
+    vks.push(VK_OEM_PERIOD.0); // .>
+    vks.push(VK_OEM_2.0);      // /?
+    vks.push(VK_OEM_3.0);      // `~
+    vks.push(VK_OEM_4.0);      // [{
+    vks.push(VK_OEM_5.0);      // \|
+    vks.push(VK_OEM_6.0);      // ]}
+    vks.push(VK_OEM_7.0);      // '"
     vks
 }
 
 fn vk_to_name(vk: u16) -> String {
     let vk_key = VIRTUAL_KEY(vk);
     match vk_key {
-        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => "Ctrl".into(),
-        VK_MENU | VK_LMENU | VK_RMENU => "Alt".into(),
-        VK_SHIFT | VK_LSHIFT | VK_RSHIFT => "Shift".into(),
-        VK_LWIN | VK_RWIN => "Win".into(),
+        VK_LCONTROL => "左 Ctrl".into(),
+        VK_RCONTROL => "右 Ctrl".into(),
+        VK_CONTROL => "Ctrl".into(),
+        VK_LMENU => "左 Alt".into(),
+        VK_RMENU => "右 Alt".into(),
+        VK_MENU => "Alt".into(),
+        VK_LSHIFT => "左 Shift".into(),
+        VK_RSHIFT => "右 Shift".into(),
+        VK_SHIFT => "Shift".into(),
+        VK_LWIN => "左 Win".into(),
+        VK_RWIN => "右 Win".into(),
         VK_SPACE => "Space".into(),
         VK_RETURN => "Enter".into(),
         VK_TAB => "Tab".into(),
@@ -77,6 +96,18 @@ fn vk_to_name(vk: u16) -> String {
         VK_DOWN => "Down".into(),
         VK_LEFT => "Left".into(),
         VK_RIGHT => "Right".into(),
+        // OEM keys — use the primary (unshifted) character as the name
+        VK_OEM_1 => ";".into(),
+        VK_OEM_PLUS => "=".into(),
+        VK_OEM_COMMA => ",".into(),
+        VK_OEM_MINUS => "-".into(),
+        VK_OEM_PERIOD => ".".into(),
+        VK_OEM_2 => "/".into(),
+        VK_OEM_3 => "`".into(),
+        VK_OEM_4 => "[".into(),
+        VK_OEM_5 => "\\".into(),
+        VK_OEM_6 => "]".into(),
+        VK_OEM_7 => "'".into(),
         _ => {
             let vk_u32 = vk as u32;
             if (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&vk_u32) {
@@ -96,14 +127,18 @@ fn is_key_down(vk: u16) -> bool {
     unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
 }
 
-/// Normalize modifier VK to canonical name
+/// Normalize modifier VK to a left/right-specific name
 fn modifier_name(vk: u16) -> Option<String> {
     let vk_key = VIRTUAL_KEY(vk);
     match vk_key {
-        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Some("Ctrl".into()),
-        VK_MENU | VK_LMENU | VK_RMENU => Some("Alt".into()),
-        VK_SHIFT | VK_LSHIFT | VK_RSHIFT => Some("Shift".into()),
-        VK_LWIN | VK_RWIN => Some("Win".into()),
+        VK_LCONTROL => Some("左 Ctrl".into()),
+        VK_RCONTROL => Some("右 Ctrl".into()),
+        VK_LMENU => Some("左 Alt".into()),
+        VK_RMENU => Some("右 Alt".into()),
+        VK_LSHIFT => Some("左 Shift".into()),
+        VK_RSHIFT => Some("右 Shift".into()),
+        VK_LWIN => Some("左 Win".into()),
+        VK_RWIN => Some("右 Win".into()),
         _ => None,
     }
 }
@@ -136,6 +171,11 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
             let mut held_regular: Option<(u16, String)> = None;
             let mut peak_shortcut = String::new();
             let mut had_keys = false;
+            // Grace period: when modifiers first appear, ignore spurious regular
+            // key events (e.g. IME-generated Space when Alt is pressed) for a
+            // short window so the recorder doesn't capture phantom keys.
+            let mut modifier_grace_start: Option<std::time::Instant> = None;
+            const MODIFIER_GRACE_MS: u64 = 150;
 
             while RECORDING.load(Ordering::Relaxed) {
                 // Check modifier keys
@@ -150,12 +190,24 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
                     }
                 }
 
-                // Check regular keys
+                // Track grace period start
+                if !current_mods.is_empty() && modifier_grace_start.is_none() {
+                    modifier_grace_start = Some(std::time::Instant::now());
+                }
+                if current_mods.is_empty() {
+                    modifier_grace_start = None;
+                }
+                let in_grace = modifier_grace_start
+                    .map_or(false, |t| t.elapsed().as_millis() < MODIFIER_GRACE_MS as u128);
+
+                // Check regular keys — skip during grace period to avoid IME artifacts
                 let mut current_regular: Option<(u16, String)> = None;
-                for &vk in &regular_vks {
-                    if is_key_down(vk) {
-                        current_regular = Some((vk, vk_to_name(vk)));
-                        break; // Only one regular key at a time
+                if !in_grace {
+                    for &vk in &regular_vks {
+                        if is_key_down(vk) {
+                            current_regular = Some((vk, vk_to_name(vk)));
+                            break; // Only one regular key at a time
+                        }
                     }
                 }
 

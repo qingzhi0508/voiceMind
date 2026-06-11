@@ -6,6 +6,10 @@
 
 use tracing::{error, info, warn};
 
+#[cfg(windows)]
+static RIGHT_ALT_HOLD_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // ─── Re-export everything from the platform module ────────────────────────
 
 pub use crate::platform::types::{ForegroundWindowGuard, InjectionMethod, TextInjector, LAST_INJECTED_CHAR_COUNT};
@@ -30,6 +34,15 @@ pub fn parse_shortcut(shortcut: &str) -> Result<Vec<u16>, String> {
     let mut final_key: Option<u16> = None;
 
     let modifier_map: &[(&str, u16)] = &[
+        ("左 Ctrl", VK_LCONTROL.0 as u16),
+        ("右 Ctrl", VK_RCONTROL.0 as u16),
+        ("左 Alt", VK_LMENU.0 as u16),
+        ("右 Alt", VK_RMENU.0 as u16),
+        ("左 Shift", VK_LSHIFT.0 as u16),
+        ("右 Shift", VK_RSHIFT.0 as u16),
+        ("左 Win", VK_LWIN.0 as u16),
+        ("右 Win", VK_RWIN.0 as u16),
+        // Generic names for backward compatibility
         ("Ctrl", VK_CONTROL.0 as u16),
         ("Alt", VK_MENU.0 as u16),
         ("Shift", VK_SHIFT.0 as u16),
@@ -70,6 +83,18 @@ pub fn parse_shortcut(shortcut: &str) -> Result<Vec<u16>, String> {
             "Down" => VK_DOWN.0 as u16,
             "Left" => VK_LEFT.0 as u16,
             "Right" => VK_RIGHT.0 as u16,
+            // OEM keys (punctuation / symbols)
+            ";" => VK_OEM_1.0 as u16,
+            "=" => VK_OEM_PLUS.0 as u16,
+            "," => VK_OEM_COMMA.0 as u16,
+            "-" => VK_OEM_MINUS.0 as u16,
+            "." => VK_OEM_PERIOD.0 as u16,
+            "/" => VK_OEM_2.0 as u16,
+            "`" => VK_OEM_3.0 as u16,
+            "[" => VK_OEM_4.0 as u16,
+            "\\" => VK_OEM_5.0 as u16,
+            "]" => VK_OEM_6.0 as u16,
+            "'" => VK_OEM_7.0 as u16,
             s if s.len() == 1 => {
                 let c = s.chars().next().unwrap();
                 if c.is_ascii_alphabetic() {
@@ -289,26 +314,188 @@ pub fn parse_shortcut(_shortcut: &str) -> Result<Vec<u16>, String> {
 
 // ─── shortcut_key_down / shortcut_key_up — Windows ────────────────────────
 
+/// Check if a VK code is an extended key that needs KEYEVENTF_EXTENDEDKEY.
+/// Right-side modifier keys and navigation keys require this flag for
+/// low-level keyboard hooks (e.g. input methods) to correctly identify
+/// them as the right-side variant.
+#[cfg(windows)]
+fn is_extended_key(vk: u16) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    matches!(
+        VIRTUAL_KEY(vk),
+        VK_RCONTROL | VK_RMENU | VK_RWIN
+            | VK_INSERT | VK_DELETE | VK_HOME | VK_END
+            | VK_PRIOR | VK_NEXT
+            | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
+            | VK_NUMLOCK
+    )
+}
+
+/// Map a VK code to its hardware scan code.
+/// Many input methods and low-level hooks verify the scan code field,
+/// so we must provide the correct value for simulated keyboard events.
+#[cfg(windows)]
+fn vk_to_scan_code(vk: u16) -> u16 {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    match VIRTUAL_KEY(vk) {
+        VK_LCONTROL | VK_RCONTROL => 0x1D,
+        VK_LMENU | VK_RMENU => 0x38,
+        VK_LSHIFT => 0x2A,
+        VK_RSHIFT => 0x36,
+        VK_LWIN | VK_RWIN => 0x5B,
+        VK_SPACE => 0x39,
+        VK_RETURN => 0x1C,
+        VK_TAB => 0x0F,
+        VK_ESCAPE => 0x01,
+        VK_BACK => 0x0E,
+        VK_DELETE => 0x53,
+        VK_INSERT => 0x52,
+        VK_HOME => 0x47,
+        VK_END => 0x4F,
+        VK_PRIOR => 0x49,
+        VK_NEXT => 0x51,
+        VK_UP => 0x48,
+        VK_DOWN => 0x50,
+        VK_LEFT => 0x4B,
+        VK_RIGHT => 0x4D,
+        VK_NUMLOCK => 0x45,
+        _ => {
+            let vk_u32 = vk as u32;
+            if (0x70..=0x7B).contains(&vk_u32) {
+                // F1-F12: scan codes are a special range
+                match vk_u32 {
+                    0x70 => 0x3B, 0x71 => 0x3C, 0x72 => 0x3D, 0x73 => 0x3E,
+                    0x74 => 0x3F, 0x75 => 0x40, 0x76 => 0x41, 0x77 => 0x42,
+                    0x78 => 0x43, 0x79 => 0x44, 0x7A => 0x57, 0x7B => 0x58,
+                    _ => 0,
+                }
+            } else {
+                // Use MapVirtualKeyW(MAPVK_VK_TO_VSC) for other keys
+                unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
+                        vk_u32,
+                        windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
+                    ) as u16
+                }
+            }
+        }
+    }
+}
+
+/// Build a keyboard INPUT for a given VK code and direction.
+///
+/// For right-side modifier keys (VK_RMENU, VK_RCONTROL, VK_RWIN) we use
+/// KEYEVENTF_SCANCODE mode — sending raw scan codes instead of virtual key
+/// codes.  This bypasses the Windows IME / AltGr translation layer, making
+/// simulated right-Alt indistinguishable from a physical key press for
+/// low-level hooks and input methods (e.g. WeChat IME voice recording).
+#[cfg(windows)]
+fn make_key_input(vk: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut flags = KEYBD_EVENT_FLAGS(0);
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    let scan = vk_to_scan_code(vk);
+
+    // Right-side modifier keys: use scan-code only mode to bypass IME interception.
+    // Physical right Alt produces scan code 0x38 with 0xE0 prefix (extended).
+    // KEYEVENTF_SCANCODE + KEYEVENTF_EXTENDEDKEY reproduces this exactly.
+    if matches!(VIRTUAL_KEY(vk), VK_RMENU | VK_RCONTROL | VK_RWIN) {
+        flags |= KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY;
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0), // ignore VK, use scan code only
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    } else {
+        // Other keys: standard wVk + scan code approach
+        if is_extended_key(vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_right_alt_only(keys: &[u16]) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RMENU;
+    keys.len() == 1 && keys[0] == VK_RMENU.0 as u16
+}
+
+#[cfg(windows)]
+fn send_right_alt_event(up: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut flags = KEYEVENTF_EXTENDEDKEY;
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    unsafe {
+        keybd_event(VK_RMENU.0 as u8, 0x38, flags, 0);
+    }
+}
+
+#[cfg(windows)]
+fn start_right_alt_hold() {
+    use std::sync::atomic::Ordering;
+
+    if RIGHT_ALT_HOLD_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    send_right_alt_event(false);
+    info!("Shortcut key_down: right Alt hold started with key repeat");
+
+    let _ = std::thread::Builder::new()
+        .name("right-alt-hold-repeat".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(280));
+            while RIGHT_ALT_HOLD_ACTIVE.load(Ordering::SeqCst) {
+                send_right_alt_event(false);
+                std::thread::sleep(std::time::Duration::from_millis(55));
+            }
+        });
+}
+
+#[cfg(windows)]
+fn stop_right_alt_hold() {
+    use std::sync::atomic::Ordering;
+
+    RIGHT_ALT_HOLD_ACTIVE.store(false, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    send_right_alt_event(true);
+    info!("Shortcut key_up: right Alt hold stopped");
+}
+
 /// Press down all keys in the shortcut (modifiers first, then final key).
 #[cfg(windows)]
 pub fn shortcut_key_down(keys: &[u16]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-    let inputs: Vec<INPUT> = keys
-        .iter()
-        .map(|&vk| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(vk),
-                    wScan: 0,
-                    dwFlags: KEYBD_EVENT_FLAGS(0),
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        })
-        .collect();
+    if is_right_alt_only(keys) {
+        start_right_alt_hold();
+        return;
+    }
+
+    let inputs: Vec<INPUT> = keys.iter().map(|&vk| make_key_input(vk, false)).collect();
 
     unsafe {
         let result = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
@@ -328,22 +515,12 @@ pub fn shortcut_key_down(keys: &[u16]) {
 pub fn shortcut_key_up(keys: &[u16]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-    let inputs: Vec<INPUT> = keys
-        .iter()
-        .rev()
-        .map(|&vk| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(vk),
-                    wScan: 0,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        })
-        .collect();
+    if is_right_alt_only(keys) {
+        stop_right_alt_hold();
+        return;
+    }
+
+    let inputs: Vec<INPUT> = keys.iter().rev().map(|&vk| make_key_input(vk, true)).collect();
 
     unsafe {
         let result = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
@@ -478,8 +655,8 @@ pub fn shortcut_key_up(_keys: &[u16]) {}
 
 #[cfg(all(test, windows))]
 mod shortcut_tests {
-    use super::parse_shortcut;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LWIN};
+    use super::{is_extended_key, make_key_input, parse_shortcut};
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
     #[test]
     fn parses_modifier_only_shortcut() {
@@ -491,5 +668,44 @@ mod shortcut_tests {
     fn parses_modifier_plus_final_key_shortcut() {
         let keys = parse_shortcut("Ctrl+Shift+V").expect("Ctrl+Shift+V should parse");
         assert_eq!(keys, vec![0x11, 0x10, 0x56]);
+    }
+
+    #[test]
+    fn parses_right_alt_shortcut() {
+        let keys = parse_shortcut("右 Alt").expect("右 Alt should parse");
+        assert_eq!(keys, vec![VK_RMENU.0 as u16], "右 Alt should map to VK_RMENU");
+    }
+
+    #[test]
+    fn parses_left_ctrl_shortcut() {
+        let keys = parse_shortcut("左 Ctrl").expect("左 Ctrl should parse");
+        assert_eq!(keys, vec![VK_LCONTROL.0 as u16], "左 Ctrl should map to VK_LCONTROL");
+    }
+
+    #[test]
+    fn parses_right_ctrl_plus_j() {
+        let keys = parse_shortcut("右 Ctrl+J").expect("右 Ctrl+J should parse");
+        assert_eq!(keys, vec![VK_RCONTROL.0 as u16, 0x4A]);
+    }
+
+    #[test]
+    fn right_alt_is_extended_key() {
+        assert!(is_extended_key(VK_RMENU.0 as u16), "VK_RMENU should be extended");
+        assert!(is_extended_key(VK_RCONTROL.0 as u16), "VK_RCONTROL should be extended");
+        assert!(is_extended_key(VK_RWIN.0 as u16), "VK_RWIN should be extended");
+        assert!(!is_extended_key(VK_LMENU.0 as u16), "VK_LMENU should NOT be extended");
+        assert!(!is_extended_key(VK_LCONTROL.0 as u16), "VK_LCONTROL should NOT be extended");
+        assert!(!is_extended_key(VK_LWIN.0 as u16), "VK_LWIN should NOT be extended");
+    }
+
+    #[test]
+    fn right_alt_input_uses_physical_scan_code() {
+        let input = make_key_input(VK_RMENU.0 as u16, false);
+        let ki = unsafe { input.Anonymous.ki };
+        assert_eq!(ki.wVk, VIRTUAL_KEY(0));
+        assert_eq!(ki.wScan, 0x38);
+        assert!(ki.dwFlags.contains(KEYEVENTF_SCANCODE));
+        assert!(ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY));
+        assert!(!ki.dwFlags.contains(KEYEVENTF_KEYUP));
     }
 }

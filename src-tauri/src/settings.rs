@@ -22,7 +22,7 @@ fn default_app_name_wechat() -> String {
     "\u{5fae}\u{4fe1}".to_string()
 }
 fn default_third_party_shortcut() -> String {
-    "Ctrl+Win".to_string()
+    "右 Alt".to_string()
 }
 fn default_third_party_shortcut_mode() -> String {
     "hold".to_string()
@@ -181,7 +181,7 @@ impl ThirdPartyProfile {
             Self {
                 id: "builtin-wechat".into(),
                 name: "\u{5fae}\u{4fe1}".into(),
-                shortcut: "Ctrl+Win".into(),
+                shortcut: "右 Alt".into(),
                 shortcut_mode: "hold".into(),
                 pre_delay_ms: 100,
                 use_virtual_mic: true,

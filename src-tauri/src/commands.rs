@@ -939,7 +939,7 @@ pub async fn recognize_history_third_party(
             crate::settings::ThirdPartyProfile {
                 id: String::new(),
                 name: "Third-party ASR".into(),
-                shortcut: "Ctrl+Win".into(),
+                shortcut: "右 Alt".into(),
                 shortcut_mode: "hold".into(),
                 pre_delay_ms: 100,
                 use_virtual_mic: true,
