@@ -52,6 +52,14 @@ impl PcmQueue {
         }
     }
 
+    /// Clear all buffered audio data. Called at session start to prevent
+    /// stale audio from a previous recording from bleeding into the new session.
+    pub fn clear(&self) {
+        if let Ok(mut q) = self.data.lock() {
+            q.clear();
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }

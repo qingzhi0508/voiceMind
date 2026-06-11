@@ -2242,6 +2242,27 @@ async fn handle_audio_start(
 
     let mut conns = connections.write().await;
     if let Some(conn) = conns.get_mut(conn_id) {
+        // Cancel old ASR states from previous session to prevent leaked background tasks
+        if let Some(old_onnx) = conn.qwen3_onnx_state.take() {
+            old_onnx.cancel_token.cancel();
+            if let Some(h) = old_onnx.interval_handle {
+                h.abort();
+            }
+        }
+        if let Some(old_poll) = conn.qwen3_vad_poll_task.take() {
+            old_poll.abort();
+        }
+        if let Some(old_cloud) = conn.streaming_cloud_asr.take() {
+            // Drop the old cloud ASR session — the WebSocket is cleaned up on drop
+            drop(old_cloud);
+        }
+        // Abort any pending VAD recognition tasks
+        if let Some(old_vad) = conn.qwen3_vad.take() {
+            for task in old_vad.pending_tasks {
+                task.abort();
+            }
+        }
+
         conn.state = ConnectionState::Listening;
         conn.current_session_id = Some(payload.session_id.clone());
         conn.last_audio_activity = Some(Instant::now());
@@ -2257,6 +2278,13 @@ async fn handle_audio_start(
         conn.audio_buffer.clear();
         conn.audio_sample_rate = payload.sample_rate;
         conn.audio_channels = payload.channels;
+
+        // Flush virtual mic queue to prevent stale audio from previous session
+        if let Ok(guard) = VIRTUAL_MIC.read() {
+            if let Some(ref queue) = *guard {
+                queue.clear();
+            }
+        }
     }
 
     // Emit listening-started event to frontend
@@ -2282,6 +2310,20 @@ async fn handle_audio_data(
     let (streaming_session, vad_events, onnx_audio_data) = {
         let mut conns = connections.write().await;
         if let Some(conn) = conns.get_mut(conn_id) {
+            // Reject stale audio data from a previous session
+            if let Some(ref current_sid) = conn.current_session_id {
+                if payload.session_id != *current_sid {
+                    warn!(
+                        "Ignoring stale audioData for session {} (current: {})",
+                        payload.session_id, current_sid
+                    );
+                    return Ok(());
+                }
+            } else {
+                // No active session — discard late audio
+                return Ok(());
+            }
+
             conn.audio_buffer.extend_from_slice(&payload.audio_data);
             conn.last_audio_activity = Some(Instant::now());
 
@@ -3396,8 +3438,29 @@ async fn audio_stream_watchdog_loop(
             conn.state = ConnectionState::Paired;
             conn.last_audio_activity = None;
             conn.audio_buffer.clear();
+            // Full ASR state cleanup
             if let Some(handle) = conn.qwen3_vad_poll_task.take() {
                 handle.abort();
+            }
+            if let Some(old_onnx) = conn.qwen3_onnx_state.take() {
+                old_onnx.cancel_token.cancel();
+                if let Some(h) = old_onnx.interval_handle {
+                    h.abort();
+                }
+            }
+            if let Some(old_cloud) = conn.streaming_cloud_asr.take() {
+                drop(old_cloud);
+            }
+            if let Some(old_vad) = conn.qwen3_vad.take() {
+                for task in old_vad.pending_tasks {
+                    task.abort();
+                }
+            }
+            // Flush virtual mic queue
+            if let Ok(vmic_guard) = VIRTUAL_MIC.read() {
+                if let Some(ref queue) = *vmic_guard {
+                    queue.clear();
+                }
             }
             conn.current_session_id.take()
         };
