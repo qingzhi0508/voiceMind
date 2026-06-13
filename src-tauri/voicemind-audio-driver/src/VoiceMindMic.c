@@ -620,7 +620,7 @@ static OSStatus VMM_GetPropertyData(AudioServerPlugInDriverRef inDriver, AudioOb
                 }
                 case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: {
                     UInt32* val = (UInt32*)outData;
-                    *val = 0;
+                    *val = 1;
                     return kAudioHardwareNoError;
                 }
                 case kAudioDevicePropertyNominalSampleRate: {
