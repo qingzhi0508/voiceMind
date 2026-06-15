@@ -9,6 +9,7 @@ export const state = {
   pairingCode: "",
   pairingIp: null,
   pairingPort: null,
+  pairingManuallyOpened: false,
   noteText: "",
   settings: null,
   history: [],

@@ -319,6 +319,11 @@
   display: flex;
   flex-direction: column;
 }
+/* When a device is connected the whole QR pairing card collapses; the hero
+   (connection-status) card then spans the full dashboard width. Reopen the
+   pairing card manually via the #btn-open-pairing toggle in the status area. */
+.pairing-card.collapsed { display: none; }
+.home-dashboard.pairing-collapsed .hero-card { grid-column: 1 / -1; }
 
 /* QR */
 .qr {

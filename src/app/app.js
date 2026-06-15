@@ -791,6 +791,28 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       btn.textContent = state.serviceRunning ? t("home.stopService") : t("home.startService");
       btn.classList.toggle("danger", state.serviceRunning);
       btn.classList.toggle("primary", !state.serviceRunning);
+
+      updatePairingCardVisibility();
+    }
+
+    // Show/hide the QR pairing card based on connection state. The card is
+    // visible by default (to scan & pair); once a device connects it collapses
+    // until the user reopens it via the #btn-open-pairing toggle in the status area.
+    function updatePairingCardVisibility() {
+      const card = document.querySelector(".pairing-card");
+      const dashboard = document.querySelector(".home-dashboard");
+      const toggleBtn = document.getElementById("btn-open-pairing");
+      const showCard = !state.connected || !!state.pairingManuallyOpened;
+      if (card) card.classList.toggle("collapsed", !showCard);
+      if (dashboard) dashboard.classList.toggle("pairing-collapsed", !showCard);
+      if (toggleBtn) {
+        toggleBtn.hidden = !state.connected;
+        toggleBtn.textContent = state.pairingManuallyOpened
+          ? t("home.collapsePairing")
+          : t("home.pairNewDevice");
+      }
+      // Don't keep regenerating pairing codes while the card is hidden.
+      if (!showCard && pairingCountdownTimer) stopPairingCountdown();
     }
 
     function renderRecordsCount() {
@@ -1096,7 +1118,15 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.transport = (s && s.transport) || null;
         if (changed) {
           addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
-          if (next) refreshPairing();
+          if (next) {
+            // Connected: the QR card has served its purpose, so collapse it and
+            // stop regenerating codes. Reopen via the status-area toggle.
+            state.pairingManuallyOpened = false;
+            stopPairingCountdown();
+          } else {
+            // Disconnected: bring the QR card back with a fresh code.
+            refreshPairing();
+          }
         }
         renderStatus();
       } catch (e) { console.error("refreshConnection error:", e); }
@@ -1940,6 +1970,16 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
 /* ===== Event bindings ===== */
     document.getElementById("btn-toggle-service").addEventListener("click", toggleService);
     document.getElementById("btn-pairing").addEventListener("click", refreshPairing);
+    document.getElementById("btn-open-pairing").addEventListener("click", () => {
+      if (state.pairingManuallyOpened) {
+        state.pairingManuallyOpened = false;
+        stopPairingCountdown();
+      } else {
+        state.pairingManuallyOpened = true;
+        refreshPairing();
+      }
+      renderStatus();
+    });
     document.getElementById("btn-refresh-devices").addEventListener("click", refreshDevices);
     document.getElementById("refresh-history").addEventListener("click", refreshHistory);
     document.getElementById("toggle-records-batch").addEventListener("click", () => {

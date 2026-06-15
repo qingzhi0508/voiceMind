@@ -110,6 +110,7 @@
               </div>
               <div class="toolbar">
                 <button id="btn-toggle-service" class="btn primary" type="button">&#x542f;&#x52a8;&#x670d;&#x52a1;</button>
+                <button id="btn-open-pairing" class="btn secondary compact" type="button" hidden>&#x914d;&#x5bf9;&#x65b0;&#x8bbe;&#x5907;</button>
               </div>
             </div>
             <div class="card pairing-card">
@@ -125,16 +126,6 @@
               <div id="pairing-countdown" class="pairing-countdown" hidden></div>
               <p id="pairing-meta" class="pairing-meta">&#x670d;&#x52a1;&#x4fe1;&#x606f;&#x5f85;&#x52a0;&#x8f7d;</p>
             </div>
-          </div>
-          <div class="card devices-card">
-            <div class="card-title-row">
-              <h3>&#x5df2;&#x914d;&#x5bf9;&#x8bbe;&#x5907;</h3>
-              <div class="card-actions">
-                <span class="summary-badge">&#x672c;&#x5730;&#x7f51;&#x7edc;</span>
-                <button id="btn-refresh-devices" class="btn secondary compact" type="button">&#x5237;&#x65b0;&#x8bbe;&#x5907;</button>
-              </div>
-            </div>
-            <div id="devices-list" class="list"></div>
           </div>
           <!-- BLE Transport Card (macOS only) -->
           <div class="card ble-card" id="ble-section">
@@ -152,6 +143,16 @@
             <div class="toolbar">
               <button id="btn-ble-toggle" class="btn primary" type="button">启动蓝牙</button>
             </div>
+          </div>
+          <div class="card devices-card">
+            <div class="card-title-row">
+              <h3>&#x5df2;&#x914d;&#x5bf9;&#x8bbe;&#x5907;</h3>
+              <div class="card-actions">
+                <span class="summary-badge">&#x672c;&#x5730;&#x7f51;&#x7edc;</span>
+                <button id="btn-refresh-devices" class="btn secondary compact" type="button">&#x5237;&#x65b0;&#x8bbe;&#x5907;</button>
+              </div>
+            </div>
+            <div id="devices-list" class="list"></div>
           </div>
         </section>
 
