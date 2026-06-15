@@ -23,6 +23,25 @@
   -webkit-app-region: no-drag;
 }
 
+/* macOS 顶部拖动区:macOSPrivateApi 会让 titleBarStyle:"Overlay" 的原生标题栏
+   拖动失效。这里用 data-tauri-drag-region 显式补一块顶部可拖区域。
+   高度对齐 .canvas 的 padding-top(30px)与 .sidebar 的 padding-top(44px),
+   只覆盖顶部空白,不遮挡 head/nav 内容;左侧让出原生 traffic lights。
+   默认 display:none,仅在非 Windows(macOS)平台显示 —— Windows 不受影响。 */
+.macos-drag-region {
+  position: fixed;
+  top: 0;
+  left: 78px;
+  right: 0;
+  height: 30px;
+  z-index: 40;
+  display: none;
+}
+
+body:not(.platform-windows) .macos-drag-region {
+  display: block;
+}
+
 .traffic-lights {
   display: inline-flex;
   align-items: center;

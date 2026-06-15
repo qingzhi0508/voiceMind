@@ -15,6 +15,9 @@
       <button class="traffic-light traffic-zoom" id="window-toggle-maximize" type="button" aria-label="最大化"></button>
     </div>
   </div>
+  <!-- macOS 顶部拖动区:data-tauri-drag-region 补回被 macOSPrivateApi 破坏的原生标题栏拖动。
+       仅在非 Windows 平台显示,Windows 仍走自有 .window-frame + JS startDragging。 -->
+  <div class="macos-drag-region" data-tauri-drag-region></div>
   <div class="resize-handle resize-n" data-resize-direction="North"></div>
   <div class="resize-handle resize-e" data-resize-direction="East"></div>
   <div class="resize-handle resize-s" data-resize-direction="South"></div>
