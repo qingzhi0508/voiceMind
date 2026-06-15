@@ -491,3 +491,28 @@ pub fn read_data_dir_from_disk() -> std::path::PathBuf {
     }
     SettingsStore::default_data_dir()
 }
+
+/// Writable directory for downloaded ASR models (used by both the qwen3 binary
+/// engine and the qwen3-onnx engine).
+///
+/// - **Windows**: legacy `%LOCALAPPDATA%\com.voicemind.voiceinput\models` — kept
+///   for back-compat so already-downloaded models aren't orphaned.
+/// - **macOS / Linux**: under the app's per-user data dir
+///   (`~/Library/Application Support/VoiceMind/models`). This is absolute and
+///   writable even inside a signed `.app` bundle, whose CWD / exe-dir is
+///   read-only. The previous CWD-relative fallback (`./models`) resolved to the
+///   read-only root `/` in an installed app and made model downloads fail with
+///   "Read-only file system (os error 30)".
+pub fn models_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let lad = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+        std::path::PathBuf::from(lad)
+            .join("com.voicemind.voiceinput")
+            .join("models")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        read_data_dir_from_disk().join("models")
+    }
+}

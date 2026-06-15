@@ -24,11 +24,9 @@ pub struct Qwen3OnnxDownloadProgress {
     pub current_file: String,
 }
 
-/// Get the base models directory (same as qwen_asr module).
+/// Get the base models directory (shared logic in `settings::models_dir`).
 fn get_models_dir() -> PathBuf {
-    std::env::var("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("com.voicemind.voiceinput").join("models"))
-        .unwrap_or_else(|_| PathBuf::from("./models"))
+    crate::settings::models_dir()
 }
 
 /// Get the ONNX model directory for a given size.

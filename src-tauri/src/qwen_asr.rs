@@ -37,13 +37,9 @@ pub struct Qwen3DownloadProgress {
     pub current_file: String,
 }
 
-/// Returns the models directory: %LOCALAPPDATA%/com.voicemind.voiceinput/models/
+/// Returns the models directory (shared logic in `settings::models_dir`).
 pub fn get_models_dir() -> PathBuf {
-    let local_app_data = std::env::var("LOCALAPPDATA")
-        .unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(local_app_data)
-        .join("com.voicemind.voiceinput")
-        .join("models")
+    crate::settings::models_dir()
 }
 
 /// Returns the model directory for a given size
