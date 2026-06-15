@@ -1069,8 +1069,11 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           document.getElementById("setting-asr-appid").value = s.asr.app_id || "";
           document.getElementById("setting-asr-accesskey").value = s.asr.access_key || "";
           const resourceIdEl = document.getElementById("setting-asr-resourceid");
-          // Set value; if not in options, add a custom option
-          const rid = s.asr.resource_id || "";
+          // Default to 豆包 2.0 小时版 (新版). Migrate away from legacy BigModel 1.0.
+          const savedRid = s.asr.resource_id || "";
+          const rid = (savedRid && savedRid !== "volc.bigasr.sauc.duration")
+            ? savedRid
+            : "volc.seedasr.sauc.duration";
           if (rid && !resourceIdEl.querySelector(`option[value="${rid}"]`)) {
             const opt = document.createElement("option");
             opt.value = rid;

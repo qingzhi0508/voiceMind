@@ -225,7 +225,7 @@ impl Default for Settings {
                 app_id: "".to_string(),
                 access_key: "".to_string(),
                 access_key_secret: "".to_string(),
-                resource_id: "volc.bigasr.sauc.duration".to_string(),
+                resource_id: "volc.seedasr.sauc.duration".to_string(),
                 asr_language: "zh-CN".to_string(),
             },
             qwen3_asr: Qwen3AsrSettings::default(),

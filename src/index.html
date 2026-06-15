@@ -235,15 +235,14 @@
 
               <!-- Volcengine ASR config -->
               <div class="config-section" id="config-cloud" hidden>
-                <p class="config-desc">配置 Volcengine ASR 凭据后，才可切换到云端识别。<a href="https://www.volcengine.com/docs/6561/1354871?lang=zh" target="_blank" rel="noopener" class="config-link">开通配置指引</a></p>
+                <p class="config-desc">火山引擎豆包大模型语音识别 2.0（新版）。填写 App ID 与 Access Token 后即可启用云端识别。<a href="https://www.volcengine.com/docs/6561/1354871?lang=zh" target="_blank" rel="noopener" class="config-link">如何获取凭据</a></p>
                 <div class="form">
-                  <label>App ID<input id="setting-asr-appid" type="text"></label>
-                  <label>Access Token<input id="setting-asr-accesskey" type="text"></label>
-                  <label>Resource ID (X-Api-Resource-Id)
+                  <label>App ID<input id="setting-asr-appid" type="text" placeholder="火山引擎控制台 → 语音技术 → App ID"></label>
+                  <label>Access Token<input id="setting-asr-accesskey" type="text" placeholder="火山引擎控制台 → Access Token"></label>
+                  <label>模型
                     <select id="setting-asr-resourceid">
-                      <option value="volc.bigasr.sauc.duration">BigModel 1.0 (volc.bigasr.sauc.duration)</option>
-                      <option value="volc.seedasr.sauc.duration">SeedASR 2.0 - 小时版 (volc.seedasr.sauc.duration)</option>
-                      <option value="volc.seedasr.sauc.concurrent">SeedASR 2.0 - 并发版 (volc.seedasr.sauc.concurrent)</option>
+                      <option value="volc.seedasr.sauc.duration">豆包流式语音识别模型 2.0 · 小时版（推荐）</option>
+                      <option value="volc.seedasr.sauc.concurrent">豆包流式语音识别模型 2.0 · 并发版</option>
                     </select>
                   </label>
                   <label>&#x8bc6;&#x522b;&#x8bed;&#x8a00;
