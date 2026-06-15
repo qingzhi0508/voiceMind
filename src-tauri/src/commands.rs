@@ -483,6 +483,10 @@ pub struct AsrConfig {
     #[serde(alias = "cluster")]
     pub resource_id: String,
     pub asr_language: String,
+    #[serde(default)]
+    pub auth_mode: String, // "new" = 新版单 API Key；其它/空 = 旧版
+    #[serde(default)]
+    pub api_key: String, // 新版控制台单个 API Key
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1392,6 +1396,8 @@ async fn recognize_with_cloud(
         access_key: settings.asr.access_key.clone(),
         resource_id: settings.asr.resource_id.clone(),
         language: settings.asr.asr_language.clone(),
+        auth_mode: settings.asr.auth_mode.clone(),
+        api_key: settings.asr.api_key.clone(),
     };
 
     let mut session = provider.create_session(callback);
@@ -1652,7 +1658,7 @@ pub async fn get_asr_config(state: State<'_, AppState>) -> Result<Option<AsrConf
     let settings = state.settings_store.lock().await;
     let s = settings.get();
 
-    if s.asr.access_key.is_empty() {
+    if s.asr.access_key.is_empty() && s.asr.api_key.is_empty() {
         return Ok(None);
     }
 
@@ -1663,6 +1669,8 @@ pub async fn get_asr_config(state: State<'_, AppState>) -> Result<Option<AsrConf
         access_key_secret: s.asr.access_key_secret.clone(),
         resource_id: s.asr.resource_id.clone(),
         asr_language: s.asr.asr_language.clone(),
+        auth_mode: s.asr.auth_mode.clone(),
+        api_key: s.asr.api_key.clone(),
     }))
 }
 
@@ -1676,6 +1684,8 @@ pub async fn save_asr_config(state: State<'_, AppState>, config: AsrConfig) -> R
     let access_key = config.access_key.clone();
     let resource_id = config.resource_id.clone();
     let asr_language = config.asr_language.clone();
+    let auth_mode = config.auth_mode.clone();
+    let api_key = config.api_key.clone();
 
     s.asr.provider = config.provider;
     s.asr.app_id = app_id.clone();
@@ -1683,9 +1693,11 @@ pub async fn save_asr_config(state: State<'_, AppState>, config: AsrConfig) -> R
     s.asr.access_key_secret = config.access_key_secret;
     s.asr.resource_id = resource_id.clone();
     s.asr.asr_language = asr_language.clone();
+    s.asr.auth_mode = auth_mode.clone();
+    s.asr.api_key = api_key.clone();
 
     settings.update(s)?;
-    tracing::info!("ASR config saved");
+    tracing::info!("ASR config saved (auth_mode={})", if auth_mode == "new" { "new" } else { "legacy" });
 
     // Update runtime ASR provider
     drop(settings);
@@ -1695,6 +1707,8 @@ pub async fn save_asr_config(state: State<'_, AppState>, config: AsrConfig) -> R
         access_key,
         resource_id,
         language: asr_language,
+        auth_mode,
+        api_key,
     }));
 
     Ok(())

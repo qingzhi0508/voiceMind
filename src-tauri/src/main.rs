@@ -325,13 +325,15 @@ fn main() {
                 });
             }
 
-            // Initialize ASR provider if configured
-            if !init_settings.asr.access_key.is_empty() {
+            // Initialize ASR provider if configured (新版单 API Key 或 旧版 Access Token 任一存在)
+            if !init_settings.asr.access_key.is_empty() || !init_settings.asr.api_key.is_empty() {
                 let provider = asr::VolcengineProvider::new(asr::VolcengineConfig {
                     app_id: init_settings.asr.app_id.clone(),
                     access_key: init_settings.asr.access_key.clone(),
                     resource_id: init_settings.asr.resource_id.clone(),
                     language: init_settings.asr.asr_language.clone(),
+                    auth_mode: init_settings.asr.auth_mode.clone(),
+                    api_key: init_settings.asr.api_key.clone(),
                 });
                 let asr_provider_arc = app.state::<AppState>().asr_provider.clone();
                 tauri::async_runtime::spawn(async move {

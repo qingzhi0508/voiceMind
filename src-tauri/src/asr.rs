@@ -49,10 +49,12 @@ fn build_header(msg_type: u8, flags: u8, serial: u8, compress: u8) -> [u8; 4] {
 
 // Volcengine Open Speech API config (legacy)
 pub struct VolcengineConfig {
-    pub app_id: String,      // X-Api-App-Key
-    pub access_key: String,  // X-Api-Access-Key
+    pub app_id: String,      // X-Api-App-Key  (旧版)
+    pub access_key: String,  // X-Api-Access-Key (旧版) / 旧版 Access Token
     pub resource_id: String, // X-Api-Resource-Id
     pub language: String,
+    pub auth_mode: String,   // "new" = 新版控制台单 API Key (X-Api-Key)；其它 = 旧版三头鉴权
+    pub api_key: String,     // X-Api-Key (新版控制台单个 API Key)
 }
 
 // Volcengine VeAnchor API config (new official)
@@ -112,16 +114,22 @@ impl AsrSession {
             .into_client_request()
             .map_err(|e| format!("Failed to create WS request: {}", e))?;
 
-        // Add custom Volcengine auth headers
+        // Add custom Volcengine auth headers.
+        // 新版控制台：单个 API Key → X-Api-Key（参考 doc 1354868，录音文件识别已文档化）。
+        // 旧版控制台：App ID + Access Token → X-Api-App-Key + X-Api-Access-Key（doc 1354869）。
         let h = |v: &str| -> Result<tauri::http::HeaderValue, String> {
             tauri::http::HeaderValue::from_str(v).map_err(|e| format!("Invalid header value: {}", e))
         };
-        request.headers_mut().insert("X-Api-App-Key", h(&config.app_id)?);
-        request.headers_mut().insert("X-Api-Access-Key", h(&config.access_key)?);
+        if config.auth_mode == "new" && !config.api_key.is_empty() {
+            request.headers_mut().insert("X-Api-Key", h(&config.api_key)?);
+            info!("Volcengine ASR auth: 新版 X-Api-Key, resource_id={}", config.resource_id);
+        } else {
+            request.headers_mut().insert("X-Api-App-Key", h(&config.app_id)?);
+            request.headers_mut().insert("X-Api-Access-Key", h(&config.access_key)?);
+            info!("Volcengine ASR auth: 旧版 App-Key+Access-Key, app_id={}", config.app_id);
+        }
         request.headers_mut().insert("X-Api-Resource-Id", h(&config.resource_id)?);
         request.headers_mut().insert("X-Api-Connect-Id", h(&connect_id)?);
-
-        info!("Volcengine ASR request headers: {:?}", request.headers());
 
         let result = connect_async(request).await;
         let (ws_stream, resp) = result.map_err(|e| {
@@ -674,8 +682,14 @@ impl VolcengineProvider {
         let h = |v: &str| -> Result<tauri::http::HeaderValue, String> {
             tauri::http::HeaderValue::from_str(v).map_err(|e| format!("Invalid header value: {}", e))
         };
-        request.headers_mut().insert("X-Api-App-Key", h(&self.config.app_id)?);
-        request.headers_mut().insert("X-Api-Access-Key", h(&self.config.access_key)?);
+        if self.config.auth_mode == "new" && !self.config.api_key.is_empty() {
+            request.headers_mut().insert("X-Api-Key", h(&self.config.api_key)?);
+            info!("Volcengine ASR test auth: 新版 X-Api-Key, resource_id={}", self.config.resource_id);
+        } else {
+            request.headers_mut().insert("X-Api-App-Key", h(&self.config.app_id)?);
+            request.headers_mut().insert("X-Api-Access-Key", h(&self.config.access_key)?);
+            info!("Volcengine ASR test auth: 旧版 App-Key+Access-Key, app_id={}", self.config.app_id);
+        }
         request.headers_mut().insert("X-Api-Resource-Id", h(&self.config.resource_id)?);
         request.headers_mut().insert("X-Api-Connect-Id", h(&connect_id)?);
 

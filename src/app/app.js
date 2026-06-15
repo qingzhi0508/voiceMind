@@ -401,7 +401,26 @@ async function deleteSelectedHistory() {
 
 function isCloudConfigured(settings = state.settings) {
   const asr = settings && settings.asr;
-  return Boolean(asr && asr.app_id && asr.access_key && asr.resource_id);
+  if (!asr || !asr.resource_id) return false;
+  if (asr.auth_mode === "new") return Boolean(asr.api_key);
+  return Boolean(asr.app_id && asr.access_key);
+}
+
+// ── Volcengine ASR 接入版本（新版单 API Key / 旧版 App ID + Access Token）──
+function getAsrAuthMode() {
+  const active = document.querySelector("#asr-auth-toggle .seg.active");
+  return active ? active.dataset.auth : "new";
+}
+function setAsrAuthMode(mode) {
+  const m = mode === "new" ? "new" : "legacy";
+  document.querySelectorAll("#asr-auth-toggle .seg").forEach(b => {
+    b.classList.toggle("active", b.dataset.auth === m);
+  });
+  const isNew = m === "new";
+  const n = document.getElementById("asr-auth-new");
+  const l = document.getElementById("asr-auth-legacy");
+  if (n) n.hidden = !isNew;
+  if (l) l.hidden = isNew;
 }
 
 function isEngineSelectable(engine) {
@@ -1068,6 +1087,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         if (s.asr) {
           document.getElementById("setting-asr-appid").value = s.asr.app_id || "";
           document.getElementById("setting-asr-accesskey").value = s.asr.access_key || "";
+          const apikeyEl = document.getElementById("setting-asr-apikey");
+          if (apikeyEl) apikeyEl.value = s.asr.api_key || "";
+          // 接入版本：显式 auth_mode，或凭据推断（有 api_key 无 app_id → 新版）。
+          const isNew = s.asr.auth_mode === "new"
+            || (!s.asr.auth_mode && s.asr.api_key && !s.asr.app_id);
+          setAsrAuthMode(isNew ? "new" : "legacy");
           const resourceIdEl = document.getElementById("setting-asr-resourceid");
           // Default to 豆包 2.0 小时版 (新版). Migrate away from legacy BigModel 1.0.
           const savedRid = s.asr.resource_id || "";
@@ -1159,14 +1184,24 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
 
     async function saveASR() {
       if (!state.isTauri) return;
+      const authMode = getAsrAuthMode();
       const config = {
         provider: "volcengine",
-        app_id: document.getElementById("setting-asr-appid").value,
-        access_key: document.getElementById("setting-asr-accesskey").value,
+        app_id: document.getElementById("setting-asr-appid").value.trim(),
+        access_key: document.getElementById("setting-asr-accesskey").value.trim(),
         access_key_secret: "",
         resource_id: document.getElementById("setting-asr-resourceid").value,
-        asr_language: document.getElementById("setting-asr-language").value
+        asr_language: document.getElementById("setting-asr-language").value,
+        auth_mode: authMode,
+        api_key: (document.getElementById("setting-asr-apikey").value || "").trim()
       };
+      // 新版只需 API Key + 模型；旧版需 App ID + Access Token。
+      if (authMode === "new") {
+        if (!config.api_key) { toast("请填写新版控制台的 API Key"); return; }
+      } else if (!config.app_id || !config.access_key) {
+        toast("请填写 App ID 与 Access Token");
+        return;
+      }
       try {
         await invoke("save_asr_config", { config });
         addActivity("ASR \u914d\u7f6e\u5df2\u4fdd\u5b58", `\u8bed\u8a00: ${config.asr_language}`, "settings");
@@ -1863,6 +1898,20 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       }
     });
     document.getElementById("reload-settings").addEventListener("click", loadSettings);
+    // 接入版本切换（新版 / 旧版）
+    document.querySelectorAll("#asr-auth-toggle .seg").forEach(seg => {
+      seg.addEventListener("click", () => setAsrAuthMode(seg.dataset.auth));
+    });
+    // 显隐 API Key / Access Token
+    document.querySelectorAll(".volc-eye").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const row = btn.closest(".volc-input-row");
+        const input = row && row.querySelector("input");
+        if (!input) return;
+        const revealed = row.classList.toggle("revealed");
+        input.type = revealed ? "text" : "password";
+      });
+    });
     // Status button clicks open the config panel.
     if (cloudEngineStatus) {
       cloudEngineStatus.addEventListener("click", event => {

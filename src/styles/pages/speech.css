@@ -259,6 +259,149 @@
 }
 .config-panel-body .form { max-width: 100%; }
 
+/* ============================================================
+   Volcengine ASR config — 闪电说-style (新版/旧版, API Key card)
+   ============================================================ */
+.volc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  margin-bottom: var(--space-sm);
+  flex-wrap: wrap;
+}
+.volc-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+.volc-auth {
+  display: grid;
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+  max-width: 560px;
+}
+.volc-auth[hidden] { display: none; }
+.volc-field {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.volc-field-label {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+/* direct-child inputs/selects (App ID, 语言) */
+.volc-field > input,
+.volc-field > select {
+  width: 100%;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--input-bg);
+}
+.volc-field > input:focus,
+.volc-field > select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* sensitive inputs with eye toggle (API Key, Access Token) */
+.volc-input-row {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  transition: border-color var(--duration-quick) var(--ease-gentle),
+              box-shadow var(--duration-quick) var(--ease-gentle);
+}
+.volc-input-row:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.volc-input-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.volc-input-row input:focus { outline: none; }
+.volc-eye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--duration-quick) var(--ease-gentle);
+}
+.volc-eye:hover { color: var(--text-secondary); }
+.volc-input-row .ico-eye-off { display: none; }
+.volc-input-row.revealed .ico-eye { display: none; }
+.volc-input-row.revealed .ico-eye-off { display: inline-flex; }
+/* model card */
+.volc-card {
+  margin-top: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+}
+.volc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.volc-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.volc-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: linear-gradient(180deg, var(--amber-400), var(--accent));
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.volc-card select {
+  width: 100%;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--input-bg);
+}
+.volc-card select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 /* Engine list */
 .engine-list { margin-top: var(--space-sm); }
 .engine-row {

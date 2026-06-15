@@ -131,6 +131,10 @@ pub struct AsrSettings {
     #[serde(alias = "cluster")]
     pub resource_id: String,
     pub asr_language: String,
+    #[serde(default)]
+    pub auth_mode: String, // "new" = 新版控制台单 API Key (X-Api-Key)；其它/空 = 旧版三头鉴权
+    #[serde(default)]
+    pub api_key: String, // 新版控制台单个 API Key
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +231,8 @@ impl Default for Settings {
                 access_key_secret: "".to_string(),
                 resource_id: "volc.seedasr.sauc.duration".to_string(),
                 asr_language: "zh-CN".to_string(),
+                auth_mode: "".to_string(),
+                api_key: "".to_string(),
             },
             qwen3_asr: Qwen3AsrSettings::default(),
             onboarding_completed: false,
