@@ -457,6 +457,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   const recheckBtn = document.getElementById("tp-driver-recheck");
   const vmicEl = document.getElementById("tp-use-virtual-mic");
   if (!card || !icon || !title || !desc) return;
+  desc.style.display = "";
 
   const driverName = (status && status.required_driver) || "虚拟音频驱动";
   const isMac = isThirdPartyDriverMac(status);
@@ -502,8 +503,9 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (status.installed) {
     card.classList.add("installed");
     icon.textContent = "✓";
-    title.textContent = `已检测到 ${driverName}`;
-    desc.textContent = status.message || "第三方识别软件可以选择对应的虚拟麦克风作为输入。";
+    title.textContent = "已检测到音频渠道";
+    desc.textContent = "";
+    desc.style.display = "none";
     if (vmicEl) vmicEl.disabled = false;
     if (officialBtn && !isMac) officialBtn.hidden = true;
     if (installBtn) installBtn.style.display = "none";
