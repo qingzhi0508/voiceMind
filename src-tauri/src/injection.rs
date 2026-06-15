@@ -467,11 +467,25 @@ fn start_right_alt_hold() {
     let _ = std::thread::Builder::new()
         .name("right-alt-hold-repeat".into())
         .spawn(|| {
+            // Brief delay before key-repeat kicks in (mimics OS auto-repeat).
             std::thread::sleep(std::time::Duration::from_millis(280));
+            // Keep re-pressing right-Alt so the target app stays in its
+            // "held" state for the entire recording — including long sessions.
+            // The loop ends the instant stop_right_alt_hold() clears the flag
+            // (on key_up / session cleanup), and we ALWAYS release right-Alt
+            // after the loop, so it can never be left stuck.
+            //
+            // There is deliberately NO fixed time cap: a cap would silently
+            // cut off long recordings. Leak prevention instead comes from
+            // release_all_modifiers(), which stops this thread on the next
+            // shortcut_key_down and on every key_up / cleanup path.
             while RIGHT_ALT_HOLD_ACTIVE.load(Ordering::SeqCst) {
                 send_right_alt_event(false);
                 std::thread::sleep(std::time::Duration::from_millis(55));
             }
+            // Always release on exit, no matter why the loop ended.
+            RIGHT_ALT_HOLD_ACTIVE.store(false, Ordering::SeqCst);
+            send_right_alt_event(true);
         });
 }
 
@@ -479,16 +493,66 @@ fn start_right_alt_hold() {
 fn stop_right_alt_hold() {
     use std::sync::atomic::Ordering;
 
-    RIGHT_ALT_HOLD_ACTIVE.store(false, Ordering::SeqCst);
+    // No-op if the hold thread wasn't running — avoids needless latency and a
+    // spurious right-Alt KEYUP on every ordinary shortcut release.
+    if !RIGHT_ALT_HOLD_ACTIVE.swap(false, Ordering::SeqCst) {
+        return;
+    }
     std::thread::sleep(std::time::Duration::from_millis(20));
     send_right_alt_event(true);
     info!("Shortcut key_up: right Alt hold stopped");
 }
 
+/// Force-release every modifier key (both left/right Ctrl/Alt/Shift/Win) and
+/// stop any leaked right-Alt hold thread.
+///
+/// A KEYUP for a key that isn't currently held is a harmless no-op, so this is
+/// always safe. It is the safety net that guarantees an interrupted shortcut
+/// simulation can never leave a modifier "stuck down" — which would otherwise
+/// make every subsequent system-wide keypress arrive combined with that ghost
+/// modifier (the "I press one key and another comes out" symptom).
+#[cfg(windows)]
+fn release_all_modifiers() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    stop_right_alt_hold();
+
+    let modifiers: [u16; 8] = [
+        VK_LCONTROL.0, VK_RCONTROL.0,
+        VK_LMENU.0, VK_RMENU.0,
+        VK_LSHIFT.0, VK_RSHIFT.0,
+        VK_LWIN.0, VK_RWIN.0,
+    ];
+    let inputs: Vec<INPUT> = modifiers
+        .iter()
+        .map(|&vk| make_key_input(vk, true))
+        .collect();
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Public entry point to clear any stuck modifier keys.
+///
+/// Called once at app startup so a modifier left "stuck down" by a previous
+/// (possibly crashed) run — which would otherwise corrupt the whole system's
+/// keyboard input — is guaranteed to be released before the user does anything.
+#[cfg(windows)]
+pub fn reset_keyboard_state() {
+    release_all_modifiers();
+}
+
+#[cfg(not(windows))]
+pub fn reset_keyboard_state() {}
+
 /// Press down all keys in the shortcut (modifiers first, then final key).
 #[cfg(windows)]
 pub fn shortcut_key_down(keys: &[u16]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    // Start from a clean keyboard state: release any modifier that a previous
+    // (possibly interrupted) simulation may have left pressed.
+    release_all_modifiers();
 
     if is_right_alt_only(keys) {
         start_right_alt_hold();
@@ -515,23 +579,25 @@ pub fn shortcut_key_down(keys: &[u16]) {
 pub fn shortcut_key_up(keys: &[u16]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-    if is_right_alt_only(keys) {
-        stop_right_alt_hold();
-        return;
-    }
+    if !is_right_alt_only(keys) {
+        let inputs: Vec<INPUT> = keys.iter().rev().map(|&vk| make_key_input(vk, true)).collect();
 
-    let inputs: Vec<INPUT> = keys.iter().rev().map(|&vk| make_key_input(vk, true)).collect();
-
-    unsafe {
-        let result = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        if result as u32 != inputs.len() as u32 {
-            warn!(
-                "shortcut_key_up: SendInput returned {}, expected {}",
-                result,
-                inputs.len()
-            );
+        unsafe {
+            let result = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            if result as u32 != inputs.len() as u32 {
+                warn!(
+                    "shortcut_key_up: SendInput returned {}, expected {}",
+                    result,
+                    inputs.len()
+                );
+            }
         }
     }
+
+    // Safety net: stop the right-Alt hold thread (if any) and force-release
+    // every modifier so nothing can remain stuck — even if the targeted
+    // KEYUPs above were partially lost.
+    release_all_modifiers();
     info!("Shortcut key_up (reverse): {:?}", keys);
 }
 

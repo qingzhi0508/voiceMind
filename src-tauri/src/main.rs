@@ -200,6 +200,12 @@ fn main() {
         .setup(|app| {
             info!("Setting up VoiceMind...");
 
+            // Clear any modifier keys a previous (possibly crashed) run may
+            // have left "stuck down" — otherwise the whole system's keyboard
+            // input would arrive corrupted (e.g. every key combined with a
+            // phantom Ctrl/Alt). Harmless no-op if nothing is stuck.
+            injection::reset_keyboard_state();
+
             // Create temporary settings for initialization
             let init_settings = settings::SettingsStore::new().get();
             let hostname = get_hostname();
