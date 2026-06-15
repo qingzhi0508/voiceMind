@@ -353,6 +353,17 @@
   font-size: 12px;
   color: var(--text-secondary);
 }
+.pairing-countdown {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  transition: color 0.2s ease;
+}
+.pairing-countdown.urgent {
+  color: var(--accent-danger);
+  font-weight: 600;
+}
 
 /* Devices card */
 .devices-card {

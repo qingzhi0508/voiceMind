@@ -1012,6 +1012,77 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     }
 
     /* ===== Tauri async ===== */
+
+    /* ===== Pairing code countdown + auto-refresh =====
+       The pairing code expires after `expires_in` seconds (returned by the
+       backend). We run a 1s tick that renders the remaining time and, on
+       expiry, silently regenerates a fresh code + QR. */
+    let pairingCountdownTimer = null;
+    let pairingExpiresAt = 0;          // epoch ms when current code expires
+    let pairingAutoRefreshing = false; // reentrancy guard for auto-refresh
+
+    function fmtCountdown(totalSecs) {
+      if (totalSecs < 0) totalSecs = 0;
+      const m = Math.floor(totalSecs / 60);
+      const s = totalSecs % 60;
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function renderPairingCountdown() {
+      const el = document.getElementById("pairing-countdown");
+      if (!el) return;
+      const remaining = Math.round((pairingExpiresAt - Date.now()) / 1000);
+      if (remaining > 0) {
+        el.textContent = t("home.pairingCountdown", { time: fmtCountdown(remaining) });
+        el.classList.toggle("urgent", remaining <= 10);
+        el.hidden = false;
+      } else {
+        el.hidden = true;
+        el.classList.remove("urgent");
+      }
+    }
+
+    function stopPairingCountdown() {
+      if (pairingCountdownTimer) {
+        clearInterval(pairingCountdownTimer);
+        pairingCountdownTimer = null;
+      }
+      const el = document.getElementById("pairing-countdown");
+      if (el) el.hidden = true;
+    }
+
+    function startPairingCountdown(expiresInSecs) {
+      stopPairingCountdown();
+      pairingExpiresAt = Date.now() + Math.max(1, expiresInSecs) * 1000;
+      renderPairingCountdown();
+      pairingCountdownTimer = setInterval(() => {
+        const remaining = Math.round((pairingExpiresAt - Date.now()) / 1000);
+        if (remaining > 0) {
+          renderPairingCountdown();
+        } else {
+          stopPairingCountdown();
+          autoRefreshPairing();
+        }
+      }, 1000);
+    }
+
+    async function autoRefreshPairing() {
+      if (pairingAutoRefreshing) return;
+      pairingAutoRefreshing = true;
+      try {
+        await refreshPairing();
+      } catch (e) {
+        console.error("autoRefreshPairing", e);
+      } finally {
+        pairingAutoRefreshing = false;
+      }
+      // If refresh did not restart the countdown (lockout / error), retry
+      // shortly so the displayed code never stays stuck on an expired one.
+      if (!pairingCountdownTimer) {
+        setTimeout(autoRefreshPairing, 10000);
+      }
+    }
+
     async function refreshConnection() {
       if (!state.isTauri) return;
       try {
@@ -1035,7 +1106,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       if (!state.isTauri) return;
       try {
         const r = await invoke("start_pairing");
-        if (!r || !r.success) { toast(r && r.message ? r.message : "\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25"); return; }
+        if (!r || !r.success) { stopPairingCountdown(); toast(r && r.message ? r.message : "\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25"); return; }
         state.pairingCode = r.pairing_code || "";
         state.pairingIp = r.ip || null;
         state.pairingPort = r.port || null;
@@ -1052,8 +1123,9 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           qr.innerHTML = `<div class="empty">&#x4e8c;&#x7ef4;&#x7801;&#x5c1a;&#x672a;&#x751f;&#x6210;</div>`;
         }
         addActivity("\u914d\u5bf9\u7801\u5df2\u5237\u65b0", `\u9a8c\u8bc1\u7801: ${state.pairingCode}`, "pairing");
+        startPairingCountdown(r.expires_in || 120);
         renderStatus();
-      } catch (e) { console.error("refreshPairing", e); toast(`\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25: ${e}`); }
+      } catch (e) { stopPairingCountdown(); console.error("refreshPairing", e); toast(`\u751f\u6210\u914d\u5bf9\u7801\u5931\u8d25: ${e}`); }
     }
 
     async function refreshDevices() {

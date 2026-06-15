@@ -84,6 +84,13 @@ impl PairingManager {
             .unwrap_or_else(|| "------".to_string())
     }
 
+    /// Validity window (seconds) of a freshly generated pairing code.
+    /// Exposed so the frontend can drive its countdown from the same source of
+    /// truth as the backend expiry.
+    pub fn code_validity_secs(&self) -> u64 {
+        PAIRING_CODE_VALIDITY_SECS
+    }
+
     pub fn get_port(&self) -> u16 {
         self.port
     }

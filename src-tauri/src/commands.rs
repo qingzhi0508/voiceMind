@@ -540,6 +540,9 @@ pub struct StartPairingResult {
     pub message: Option<String>,
     pub ip: Option<String>,
     pub port: u16,
+    /// Seconds until the pairing code expires. Frontend uses this to drive its
+    /// countdown and trigger an auto-refresh at 0.
+    pub expires_in: u64,
 }
 
 #[tauri::command]
@@ -554,7 +557,7 @@ pub async fn get_pairing_qr_code(state: State<'_, AppState>) -> Result<PairingQR
 
     let code = manager.get_current_code();
     let port = manager.get_port();
-    let expires_in = 120u64;
+    let expires_in = manager.code_validity_secs();
     let ip = get_local_ip();
     info!(
         "get_pairing_qr_code: pairing_mode={}, code={}, port={}, selected_ip={:?}",
@@ -603,6 +606,7 @@ pub async fn start_pairing(state: State<'_, AppState>) -> Result<StartPairingRes
             message: Some(format!("Too many failed attempts. Try again in {} seconds.", remaining)),
             ip: None,
             port: 0,
+            expires_in: 0,
         });
     }
 
@@ -646,6 +650,7 @@ pub async fn start_pairing(state: State<'_, AppState>) -> Result<StartPairingRes
         message: None,
         ip: ip.clone(),
         port,
+        expires_in: manager.code_validity_secs(),
     })
 }
 
