@@ -1,4 +1,4 @@
-# Windows 发布流程
+# 发布流程（Windows / macOS）
 
 ## 架构概述
 
@@ -9,13 +9,14 @@
 
 ### 多平台签名
 
-Windows 和 macOS 使用**各自独立的签名密钥对**：
-- 每个 `tauri.conf.json` 嵌入各自的 `pubkey`
-- `latest.json` 按平台条目隔离，每个平台有独立的 `signature`
+Windows 和 macOS 使用**各自独立的签名密钥对**，私钥分别保存在各自的编译机器上：
+- **Windows 公钥**嵌入在 `src-tauri/tauri.conf.json`（base 配置）的 `plugins.updater.pubkey`
+- **macOS 公钥**嵌入在 `src-tauri/tauri.macos.conf.json`（macOS 平台覆盖配置）；构建时按 RFC 7396 自动合并，覆盖 base 的 `pubkey`
+- `latest.json` 按平台条目隔离（`windows` / `darwin-aarch64`），每个平台有独立的 `signature`
 - Tauri updater 只验证当前平台条目，使用该平台嵌入的 pubkey
 - 发布脚本内置合并逻辑：先下载已有 `latest.json`，保留其他平台条目，再添加/覆盖自己的条目
 
-因此不同机器编译不需要使用相同的签名密钥。
+因此两台机器各自用自己的密钥发布，互不影响。**切勿把某个平台的公钥写进 base 的 `tauri.conf.json`**——那会让另一平台构建时嵌入错误公钥、自动更新验签失败。
 
 ## 配置
 
@@ -27,10 +28,12 @@ https://github.com/qingzhi0508/VoiceMind/releases/latest/download/latest.json
 
 ### 签名密钥
 
-| 文件 | 路径 | 说明 |
+| 平台 | 私钥（各自机器本地，不入库） | 公钥嵌入位置 |
 |------|------|------|
-| 私钥 | `~/.tauri/voicemind-updater.key` | Windows 签名私钥，空密码，**不可提交到仓库** |
-| 公钥 | `src-tauri/tauri.conf.json` → `plugins.updater.pubkey` | 嵌入在应用中，用于验证更新签名 |
+| Windows | `~/.tauri/voicemind-updater.key`（Windows 机器） | `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`（base） |
+| macOS | `~/.tauri/voicemind-updater.key`（Mac 机器，**另一对独立密钥**，仅文件名相同） | `src-tauri/tauri.macos.conf.json` → `plugins.updater.pubkey`（macOS 覆盖） |
+
+两台的私钥是**不同的密钥对**，只是文件名相同。均为空密码。
 
 > **注意**：Tauri 不支持 `TAURI_SIGNING_PRIVATE_KEY_PATH` 环境变量，必须使用 `TAURI_SIGNING_PRIVATE_KEY`。
 
@@ -50,7 +53,7 @@ https://github.com/qingzhi0508/VoiceMind/releases/latest/download/latest.json
 
 > 不需要修改 `src-tauri/Cargo.toml`（Tauri 使用 tauri.conf.json 的版本号）。
 
-## 发布流程
+## Windows 发布流程
 
 ### Step 1: 杀旧进程
 
@@ -133,6 +136,91 @@ npm run release:github -- --SkipBuild
 4. 上传所有产物（安装包、签名、`latest.json`）
 
 发布完成后在 https://github.com/qingzhi0508/VoiceMind/releases 确认。
+
+## macOS 发布流程
+
+macOS 用**独立的签名密钥**：公钥在 `src-tauri/tauri.macos.conf.json`，私钥在 Mac 本机 `~/.tauri/voicemind-updater.key`。发布脚本是 `scripts/publish-github-release.sh`，命令 `npm run release:github:mac`。前置：`gh` 已登录（`gh auth login`）。
+
+### Step 1: 停掉占用 target 的进程
+
+release 构建写入 `target/release`，先停 dev 服务器和残留进程，避免锁冲突：
+
+```bash
+pkill -f "target/debug/voicemind"   # 若 dev 在跑
+```
+
+### Step 2: 确定版本号
+
+同 Windows——看 `src-tauri/tauri.conf.json` 的 `version`，看自上次发布的 `git log`，按语义化版本 bump。
+
+### Step 3: 更新版本号
+
+`package.json` 和 `src-tauri/tauri.conf.json` 的 `version` 同步改成新号。**不要改 `Cargo.toml`**。
+
+### Step 4: 提交版本号
+
+```bash
+git add package.json src-tauri/tauri.conf.json
+git commit -m "chore: bump version to {version}"
+git push
+```
+
+### Step 5: 编译（签名）
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run tauri build
+```
+
+产物（`src-tauri/target/release/bundle/`）：
+- 安装包：`dmg/VoiceMind_{version}_aarch64.dmg`
+- 更新器产物 + 签名：`macos/VoiceMind.app.tar.gz` + `macos/VoiceMind.app.tar.gz.sig`
+
+> macOS 公钥来自 `tauri.macos.conf.json`（构建时自动合并覆盖 base）。换密钥后可用 `npx tauri build --no-bundle` 编译，再 `grep -a <公钥指纹的 base64 片段> target/release/voicemind` 确认嵌入的公钥正确（例如 Mac 公钥 `63F63367` 对应片段 `IDYzRjYzMzY3RkY1N0Y2QjAK`）。
+
+### Step 6: 清理旧产物
+
+发布脚本会上传 `bundle` 下**所有** `.dmg`。发布前删掉旧版本产物，只留本次：
+
+```bash
+rm -rf src-tauri/target/release/bundle   # 然后重跑 Step 5，或手动只删旧版本文件
+```
+
+### Step 7: 发布到 GitHub
+
+先 dry-run 校验资产（`--skip-build` 跳过编译，复用已有产物）：
+
+```bash
+npm run release:github:mac -- --skip-build --dry-run
+```
+
+确认：`Updater artifact` 用的是 `VoiceMind.app.tar.gz`、`latest.json` 的 `platforms` 含 `darwin-aarch64` 且 `signature` 存在。然后正式上传：
+
+```bash
+npm run release:github:mac -- --skip-build
+```
+
+脚本会：查找 `.dmg` + `.app.tar.gz` + `.sig` → 生成/合并 `latest.json`（保留 Windows 条目）→ 创建/更新 GitHub Release `v{version}` → 上传所有产物。
+
+发布后在 https://github.com/qingzhi0508/VoiceMind/releases 确认。
+
+### 网络注意（国内）
+
+直连 GitHub 上传大文件（`.dmg`/`.app.tar.gz` 各 ~5MB）经常**卡住或报 `Post "https://api.github.com/graphql": EOF`**；小文件（`latest.json`/`.sig`）一般能传上。如果卡住：
+
+1. 先 `Ctrl-C` 中断发布脚本（release 已创建，`latest.json`+`.sig` 可能已上传）。
+2. 开代理/VPN 后，用 `--clobber` 幂等补传缺失的大文件：
+
+```bash
+gh release upload v{version} --repo qingzhi0508/VoiceMind --clobber \
+  src-tauri/target/release/bundle/dmg/VoiceMind_{version}_aarch64.dmg \
+  src-tauri/target/release/bundle/macos/VoiceMind.app.tar.gz
+```
+
+3. 用 `gh release view v{version} --repo qingzhi0508/VoiceMind --json assets --jq '.assets[].name'` 确认 4 个资产齐全（`.dmg`/`.app.tar.gz`/`.sig`/`latest.json`）。
+
+> 若 `latest.json` 已发布但 `.app.tar.gz` 还没传上去，旧客户端检查更新会 404——可临时把 release 标为 prerelease（`gh release edit v{version} --repo qingzhi0508/VoiceMind --prerelease`）规避，资产补齐后再 `--prerelease=false`。
 
 ## 历史版本 / 重新发布
 
