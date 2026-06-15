@@ -200,6 +200,12 @@ fn main() {
         .setup(|app| {
             info!("Setting up VoiceMind...");
 
+            // Run as an accessory (agent) app on macOS: removes the Dock icon +
+            // app menu bar so the overlay window can render above native
+            // fullscreen apps (a Regular app's windows cannot, on macOS 27).
+            // Main window is still reachable via the tray menu. See overlay.rs.
+            overlay::set_app_accessory_policy();
+
             // Clear any modifier keys a previous (possibly crashed) run may
             // have left "stuck down" — otherwise the whole system's keyboard
             // input would arrive corrupted (e.g. every key combined with a

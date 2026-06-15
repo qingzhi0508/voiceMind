@@ -13,6 +13,10 @@ pub fn show_native_overlay<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) 
     let _ = window.set_ignore_cursor_events(true);
     apply_native_overlay_style(window);
     let _ = window.show();
+    // Re-apply AFTER show: Tauri's show()/always_on_top can reassert the floating
+    // window level, silently dropping us back below fullscreen apps. Re-asserting
+    // level + collection behavior once the window is on-screen makes it stick.
+    apply_native_overlay_style(window);
 }
 
 #[cfg(target_os = "macos")]
@@ -127,12 +131,25 @@ pub fn apply_native_overlay_style<R: tauri::Runtime>(window: &tauri::WebviewWind
     };
 
     unsafe {
-        let _: () = msg_send![raw, setLevel: 3i32];
+        // NSScreenSaverWindowLevel (1000) — high enough to render above macOS
+        // native fullscreen windows. The previous level (3 = NSFloatingWindowLevel,
+        // which is what Tauri's `always_on_top` sets) is stacked *behind* a
+        // fullscreen app's window, so the overlay was invisible over a fullscreen
+        // terminal even though it joined the fullscreen Space (see collection
+        // behavior below). The overlay is non-interactive (ignores mouse events +
+        // non-focusable), so this very high level has no input/UX downside.
+        let _: () = msg_send![raw, setLevel: 1000i32];
         let _: () = msg_send![raw, setOpaque: NO];
         let clear: id = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![raw, setBackgroundColor: clear];
         let _: () = msg_send![raw, setIgnoresMouseEvents: YES];
-        let behavior: u64 = (1 << 0) | (1 << 8);
+        // NSWindowCollectionBehavior flags — ALL THREE are required on recent macOS
+        // (Sonoma/Sequoia/Tahoe) for a borderless overlay to render above a native
+        // fullscreen app; level alone is not enough:
+        //   CanJoinAllSpaces (1<<0)   — appear in every Space incl. fullscreen Spaces
+        //   Stationary      (1<<4)    — do not animate with Space switches; stays put
+        //   FullScreenAuxiliary (1<<8) — may float alongside a fullscreen window
+        let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 8);
         let _: () = msg_send![raw, setCollectionBehavior: behavior];
 
         let content_view: id = msg_send![raw, contentView];
@@ -164,3 +181,25 @@ unsafe fn clear_view_background(view: cocoa::base::id) {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply_native_overlay_style<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}
+
+/// Switch the app to an "accessory" (agent) activation policy at runtime.
+///
+/// On macOS 27 (Tahoe), a Regular app's windows CANNOT render above a native
+/// fullscreen app — regardless of window level or collection behavior
+/// (confirmed empirically: level=1000 + behavior=273 still hidden over a
+/// fullscreen terminal). An accessory app has no Dock icon and no app menu
+/// bar, but its windows (including the overlay) DO render over fullscreen.
+/// The main window stays reachable via the tray menu ("显示窗口") / tray click.
+#[cfg(target_os = "macos")]
+pub fn set_app_accessory_policy() {
+    use cocoa::base::{id, BOOL};
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let app: id = msg_send![class!(NSApplication), sharedApplication];
+        // NSApplicationActivationPolicyAccessory = 1
+        let _: BOOL = msg_send![app, setActivationPolicy: 1isize];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_app_accessory_policy() {}
