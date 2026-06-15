@@ -8,7 +8,13 @@ use std::sync::Arc;
 use tracing::info;
 
 #[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows::Win32::Foundation::POINT;
+#[cfg(windows)]
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -1966,15 +1972,41 @@ where
 #[cfg(windows)]
 fn get_overlay_anchor() -> OverlayAnchor {
     unsafe {
-        let screen_w = GetSystemMetrics(SM_CXSCREEN);
-        let screen_h = GetSystemMetrics(SM_CYSCREEN);
-        let x = (screen_w - OVERLAY_WIDTH) / 2;
-        let y = screen_h - OVERLAY_BOTTOM_OFFSET - OVERLAY_BAR_HEIGHT - OVERLAY_SHADOW_INSET;
-        return OverlayAnchor {
+        // Resolve the monitor that currently contains the mouse cursor so the
+        // overlay follows the active screen on multi-monitor setups instead
+        // of always landing on the primary display. Mirrors the macOS path,
+        // which keys off NSEvent::mouseLocation.
+        let mut cursor = POINT::default();
+        // On failure cursor stays (0,0); MonitorFromPoint then maps it to the
+        // primary monitor — a safe fallback for locked-session / no-input-
+        // desktop edge cases.
+        let _ = GetCursorPos(&mut cursor);
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+
+        // rcWork is the work area (excludes the taskbar), the Win32 analog of
+        // the macOS visibleFrame. Fall back to primary-screen metrics only if
+        // the (always-valid) handle somehow can't be queried.
+        let (left, bottom, width) = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let work = info.rcWork;
+            (work.left, work.bottom, work.right - work.left)
+        } else {
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            (0, sh, sw)
+        };
+
+        let x = left + (width - OVERLAY_WIDTH) / 2;
+        let y = bottom - OVERLAY_BOTTOM_OFFSET - OVERLAY_BAR_HEIGHT - OVERLAY_SHADOW_INSET;
+        OverlayAnchor {
             x,
             y,
-            source: "screen_center".to_string(),
-        };
+            source: "cursor_monitor_bottom_center".to_string(),
+        }
     }
 }
 
