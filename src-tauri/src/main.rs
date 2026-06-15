@@ -238,7 +238,7 @@ fn main() {
                     .always_on_top(true)
                     .shadow(false)
                     .focused(false)
-                    .inner_size(432.0, 84.0)
+                    .inner_size(672.0, 84.0)
                     .build()?;
             let _ = overlay_window.set_ignore_cursor_events(true);
             overlay::apply_native_overlay_style(&overlay_window);
@@ -509,6 +509,7 @@ fn main() {
             commands::show_overlay_window,
             commands::hide_overlay_window,
             commands::sync_overlay_window,
+            commands::resize_overlay,
             commands::check_qwen3_asr,
             commands::get_qwen3_models,
             commands::download_qwen3_model,

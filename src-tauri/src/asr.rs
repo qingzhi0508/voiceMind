@@ -254,7 +254,9 @@ impl AsrSession {
                 "enable_itn": true,
                 "enable_punc": true,
                 "enable_ddc": true,
-                "result_type": "single"
+                // "full"：每次返回累计全量文本（所有已识别分句拼接），保证注入得到完整一段话；
+                // "single" 只返回当前句，会导致多句时只注入最后一句。
+                "result_type": "full"
             }
         });
 

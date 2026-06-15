@@ -43,10 +43,13 @@ pub struct OverlayAnchor {
     pub source: String,
 }
 
-const OVERLAY_BAR_WIDTH: i32 = 400;
-const OVERLAY_BAR_HEIGHT: i32 = 52;
+const OVERLAY_BAR_WIDTH: i32 = 400; // 文本区最小宽度（短文本时的胶囊宽度）
+const OVERLAY_BAR_MAX_WIDTH: i32 = 640; // 文本区最大宽度，超出换行，保证完整显示
+const OVERLAY_BAR_HEIGHT: i32 = 52; // 单行最小高度
 const OVERLAY_SHADOW_INSET: i32 = 16;
-const OVERLAY_WIDTH: i32 = OVERLAY_BAR_WIDTH + OVERLAY_SHADOW_INSET * 2;
+// overlay 窗口宽度恒定为「最大文本宽度 + 两侧阴影留白」，避免窗口宽度反向限制文本宽度；
+// 高度随文本换行行数动态增长（由 resize_overlay 命令按测量到的胶囊高度调整）。
+const OVERLAY_WIDTH: i32 = OVERLAY_BAR_MAX_WIDTH + OVERLAY_SHADOW_INSET * 2;
 const OVERLAY_HEIGHT: i32 = OVERLAY_BAR_HEIGHT + OVERLAY_SHADOW_INSET * 2;
 const OVERLAY_BOTTOM_OFFSET: i32 = 48;
 
@@ -1903,6 +1906,63 @@ pub async fn sync_overlay_window(app: tauri::AppHandle) -> Result<OverlayAnchor,
     run_overlay_window_task(app, |app| sync_overlay_window_on_main_thread(&app)).await
 }
 
+#[tauri::command]
+pub async fn resize_overlay(app: tauri::AppHandle, height: f64) -> Result<(), String> {
+    run_overlay_window_task(app, move |app| resize_overlay_on_main_thread(&app, height)).await
+}
+
+pub(crate) fn resize_overlay_on_main_thread(
+    app: &tauri::AppHandle,
+    height: f64,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window("overlay")
+        .ok_or_else(|| "Overlay window not found".to_string())?;
+
+    // 文本区高度由前端按实际换行后的胶囊高度测得；与最小值取大，再补两侧阴影留白。
+    let bar_height = (height as i32).max(OVERLAY_BAR_HEIGHT);
+    let win_height = (bar_height + OVERLAY_SHADOW_INSET * 2) as f64;
+
+    // 宽度恒定（OVERLAY_WIDTH），只随文本行数调整高度。set_size 即便 resizable(false)
+    // 也可用——resizable 只控制用户拖拽，不影响程序化 set_size。
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            OVERLAY_WIDTH as f64,
+            win_height,
+        )))
+        .map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        if crate::overlay::position_native_overlay(
+            &window,
+            OVERLAY_WIDTH as f64,
+            win_height,
+            OVERLAY_SHADOW_INSET as f64,
+            OVERLAY_BOTTOM_OFFSET as f64,
+        )
+        .is_some()
+        {
+            return Ok(());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let anchor = overlay_anchor_for_height(bar_height);
+        window
+            .set_position(Position::Physical(PhysicalPosition::new(anchor.x, anchor.y)))
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = window.set_position(Position::Physical(PhysicalPosition::new(120, 120)));
+    }
+
+    Ok(())
+}
+
 pub(crate) fn show_overlay_window_on_main_thread(app: &tauri::AppHandle) -> Result<(), String> {
     let _ = sync_overlay_window_on_main_thread(app)?;
     let window = app
@@ -1971,6 +2031,11 @@ where
 
 #[cfg(windows)]
 fn get_overlay_anchor() -> OverlayAnchor {
+    overlay_anchor_for_height(OVERLAY_BAR_HEIGHT)
+}
+
+#[cfg(windows)]
+fn overlay_anchor_for_height(bar_height: i32) -> OverlayAnchor {
     unsafe {
         // Resolve the monitor that currently contains the mouse cursor so the
         // overlay follows the active screen on multi-monitor setups instead
@@ -2000,8 +2065,10 @@ fn get_overlay_anchor() -> OverlayAnchor {
             (0, sh, sw)
         };
 
+        // 宽度恒定（OVERLAY_WIDTH），x 居中不变；y 随动态胶囊高度上移，
+        // 保证胶囊底部始终贴在距屏幕底边 OVERLAY_BOTTOM_OFFSET 处。
         let x = left + (width - OVERLAY_WIDTH) / 2;
-        let y = bottom - OVERLAY_BOTTOM_OFFSET - OVERLAY_BAR_HEIGHT - OVERLAY_SHADOW_INSET;
+        let y = bottom - OVERLAY_BOTTOM_OFFSET - bar_height - OVERLAY_SHADOW_INSET;
         OverlayAnchor {
             x,
             y,

@@ -58,8 +58,10 @@ body { pointer-events: none; }
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 400px;
-  height: 52px;
+  /* 宽度在 [400, 640] 间随内容增长、超出换行；高度随换行行数增长，保证完整显示 */
+  min-width: 400px;
+  max-width: 640px;
+  min-height: 52px;
   padding: 0 16px;
   border-radius: 999px;
   background: var(--bar-bg);
@@ -228,8 +230,10 @@ body { pointer-events: none; }
   line-height: 1.4;
   letter-spacing: 0.02em;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* 允许换行：移除 nowrap/ellipsis，中英文/数字任意位置可断行，不再截断 */
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
 }
 
