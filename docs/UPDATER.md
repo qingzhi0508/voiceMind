@@ -99,26 +99,30 @@ npm run tauri build
 
 - NSIS 安装包：`src-tauri/target/release/bundle/nsis/VoiceMind_{version}_x64-setup.exe`
 - MSI 安装包：`src-tauri/target/release/bundle/msi/VoiceMind_{version}_x64_zh-CN.msi`
+- 签名文件：每个安装包同目录下自动生成 `.sig`（前提：`TAURI_SIGNING_PRIVATE_KEY` 已 export）
 
-### Step 6: 手动签名
+### Step 6: 清理旧产物
 
-当前环境下 `tauri build` 不会自动生成 `.sig` 文件，需要手动签名 NSIS 安装包：
+发布脚本会递归扫描整个 `target/release/bundle` 并上传**所有**匹配的安装包（`.msi`/`.exe`）。发布前必须删除旧版本产物，只保留本次版本，否则旧 MSI/EXE 会被一起上传、污染新 release。
 
-```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-echo "" | npx tauri signer sign "src-tauri/target/release/bundle/nsis/VoiceMind_{version}_x64-setup.exe"
-```
+另外，若 NSIS 和 MSI 同时有 `.sig`，脚本按字母序会选 **MSI** 作为更新器产物。为与历史一致（用 NSIS exe 作更新器），删除 `.msi.sig` 即可——MSI 仍作为下载资产上传。
 
-签名成功后会在同目录生成 `.sig` 文件。
+> **签名本身无需手动**：`TAURI_SIGNING_PRIVATE_KEY` 已 export 时 `tauri build` 会自动为 NSIS + MSI 生成 `.sig`。
+> 仅当漏签时手动补：`echo "" | npx tauri signer sign "src-tauri/target/release/bundle/nsis/VoiceMind_{version}_x64-setup.exe"`
 
 ### Step 7: 发布到 GitHub
 
-使用发布脚本（跳过编译，使用已有产物）：
+先 DryRun 验证资产列表（注意：`--DryRun` 本身不跳过编译，必须配 `--SkipBuild`）：
 
 ```bash
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run release:github -- --SkipBuild --DryRun
+```
+
+确认输出的 "Installer assets" 只含本次版本、"Updater artifact" 用 NSIS exe 后，正式上传：
+
+```bash
 npm run release:github -- --SkipBuild
 ```
 
@@ -140,10 +144,10 @@ npm run release:github -- --SkipBuild --Version "0.5.0" --Tag "v0.5.0"
 
 ## Dry Run
 
-仅检查生成的清单和产物列表，不上传：
+仅检查生成的清单和产物列表，不上传。**注意 `--DryRun` 不跳过编译**（脚本总是先 build），验证已有产物时必须配 `--SkipBuild`：
 
 ```bash
-npm run release:github -- --DryRun
+npm run release:github -- --SkipBuild --DryRun
 ```
 
 ## 注意事项
