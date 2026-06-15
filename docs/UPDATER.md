@@ -1,82 +1,154 @@
-# Windows Auto Update
+# Windows 发布流程
 
-## Current design
+## 架构概述
 
-- The Windows app uses the official Tauri updater plugin.
-- Update source points to GitHub Releases for `qingzhi0508/VoiceMind`.
-- The app checks updates silently after startup and also exposes a manual update entry on the About page.
-- When a new version is found, the app can download and install it directly inside the client.
-- After installation, the app relaunches automatically.
+- Windows 应用使用 Tauri updater 插件进行自动更新。
+- 更新源指向 GitHub Releases `qingzhi0508/VoiceMind`。
+- 启动后静默检查更新，关于页面也提供手动更新入口。
+- 发现新版本后直接在客户端内下载安装，安装后自动重启。
 
-## Configured endpoint
+### 多平台签名
 
-- `https://github.com/qingzhi0508/VoiceMind/releases/latest/download/latest.json`
+Windows 和 macOS 使用**各自独立的签名密钥对**：
+- 每个 `tauri.conf.json` 嵌入各自的 `pubkey`
+- `latest.json` 按平台条目隔离，每个平台有独立的 `signature`
+- Tauri updater 只验证当前平台条目，使用该平台嵌入的 pubkey
+- 发布脚本内置合并逻辑：先下载已有 `latest.json`，保留其他平台条目，再添加/覆盖自己的条目
 
-## Signing key
+因此不同机器编译不需要使用相同的签名密钥。
 
-- Public key is embedded in `src-tauri/tauri.conf.json`.
-- Private key must stay outside the repository.
-- Current local private key path:
-  `C:\Users\cayden.xie\.tauri\voicemind-updater.key`
+## 配置
 
-## Release process
+### 更新端点
 
-1. Increase the app version in:
-   `package.json`
-   `src-tauri/Cargo.toml`
-   `src-tauri/tauri.conf.json`
-2. Make sure GitHub CLI is logged in and the release repository is writable:
-
-```powershell
-gh auth status
+```
+https://github.com/qingzhi0508/VoiceMind/releases/latest/download/latest.json
 ```
 
-3. Export the signing key path before building:
+### 签名密钥
 
-```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY_PATH="C:\Users\cayden.xie\.tauri\voicemind-updater.key"
+| 文件 | 路径 | 说明 |
+|------|------|------|
+| 私钥 | `~/.tauri/voicemind-updater.key` | Windows 签名私钥，空密码，**不可提交到仓库** |
+| 公钥 | `src-tauri/tauri.conf.json` → `plugins.updater.pubkey` | 嵌入在应用中，用于验证更新签名 |
+
+> **注意**：Tauri 不支持 `TAURI_SIGNING_PRIVATE_KEY_PATH` 环境变量，必须使用 `TAURI_SIGNING_PRIVATE_KEY`。
+
+### GitHub 仓库
+
+- 仓库：`qingzhi0508/VoiceMind`
+- 发布标签格式：`v{version}`，如 `v0.6.3`
+
+## 版本号位置
+
+发布时需要同步更新以下文件的 `version` 字段：
+
+| 文件 | 字段 |
+|------|------|
+| `package.json` | `version` |
+| `src-tauri/tauri.conf.json` | `version` |
+
+> 不需要修改 `src-tauri/Cargo.toml`（Tauri 使用 tauri.conf.json 的版本号）。
+
+## 发布流程
+
+### Step 1: 杀旧进程
+
+避免端口 8765 被占用导致编译问题：
+
+```bash
+powershell -Command "Stop-Process -Name 'voice-mind-windows' -Force -ErrorAction SilentlyContinue; Stop-Process -Name 'qwen_asr' -Force -ErrorAction SilentlyContinue; Stop-Process -Name 'VoiceMind' -Force -ErrorAction SilentlyContinue"
 ```
 
-4. Publish the Windows release directly to GitHub Releases:
+### Step 2: 确定版本号
 
-```powershell
-cd D:\my-data\voicemind-universe
-npm run release:github -- `
-  -ReleaseNotesPath "D:\data\voice-mind\release-notes.txt"
+查看当前版本和自上次发布以来的变更：
+
+```bash
+cat src-tauri/tauri.conf.json | grep '"version"'
+git log --oneline <上次版本bump的commit>..HEAD
 ```
 
-The publish script will:
+根据变更类型确定新版本号（语义化版本）。
 
-- build signed release bundles
-- detect the Windows installer assets
-- detect the signed updater artifact and its `.sig`
-- generate `latest.json`
-- create or update the matching GitHub Release tag
-- upload installer assets, updater artifact, updater signature, and `latest.json`
+### Step 3: 更新版本号
 
-5. For historical versions or reruns, point the script at the exact tag/version you want to publish:
+编辑 `package.json` 和 `src-tauri/tauri.conf.json`，将 `version` 更新为新版本号。
 
-```powershell
-cd D:\my-data\voicemind-universe
-npm run release:github -- `
-  -Version "0.1.0" `
-  -Tag "v0.1.0" `
-  -ReleaseNotesPath "D:\data\voice-mind\release-notes.txt" `
-  -SkipBuild
+### Step 4: 提交版本号变更
+
+```bash
+git add package.json src-tauri/tauri.conf.json
+git commit -m "chore: bump version to {version}
+
+Changes since {previous_version}:
+- feat: ...
+- fix: ..."
 ```
 
-6. If you only want to inspect the generated manifest and resolved asset list without uploading, use dry run:
+### Step 5: 编译
 
-```powershell
-cd D:\my-data\voicemind-universe
-npm run release:github -- -DryRun
+```bash
+cd D:/my-data/voicemind-universe
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run tauri build
 ```
 
-7. `latest.json` continues to be served from the latest GitHub Release and points to the updater archive under the matching tag, so the in-app auto update always installs the asset from the corresponding GitHub Release.
+编译耗时约 4-5 分钟（主要是 Rust 编译）。产物在：
 
-## Notes
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/VoiceMind_{version}_x64-setup.exe`
+- MSI 安装包：`src-tauri/target/release/bundle/msi/VoiceMind_{version}_x64_zh-CN.msi`
 
-- If `latest.json` or the signed archive is missing, the client will show an update check failure or no update available.
-- Changing the signing key later will break updates for already released clients, so keep the private key safe.
-- `npm run release:github` requires `gh` to be installed and authenticated.
+### Step 6: 手动签名
 
+当前环境下 `tauri build` 不会自动生成 `.sig` 文件，需要手动签名 NSIS 安装包：
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+echo "" | npx tauri signer sign "src-tauri/target/release/bundle/nsis/VoiceMind_{version}_x64-setup.exe"
+```
+
+签名成功后会在同目录生成 `.sig` 文件。
+
+### Step 7: 发布到 GitHub
+
+使用发布脚本（跳过编译，使用已有产物）：
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run release:github -- --SkipBuild
+```
+
+脚本会自动：
+1. 查找 NSIS/MSI 安装包和 `.sig` 签名文件
+2. 生成/合并 `latest.json` 更新清单
+3. 创建或更新 GitHub Release 标签
+4. 上传所有产物（安装包、签名、`latest.json`）
+
+发布完成后在 https://github.com/qingzhi0508/VoiceMind/releases 确认。
+
+## 历史版本 / 重新发布
+
+如果需要为历史版本重新发布，指定版本和标签：
+
+```bash
+npm run release:github -- --SkipBuild --Version "0.5.0" --Tag "v0.5.0"
+```
+
+## Dry Run
+
+仅检查生成的清单和产物列表，不上传：
+
+```bash
+npm run release:github -- --DryRun
+```
+
+## 注意事项
+
+- 如果 `latest.json` 或签名文件缺失，客户端会显示更新检查失败。
+- 更换签名密钥会导致已发布客户端无法自动更新（需要手动下载），请妥善保管私钥。
+- 发布脚本需要 `gh` CLI 已安装并认证（`gh auth status`）。
+- 如果同时有 macOS 版本发布，两个平台使用相同标签 `v{version}`，`latest.json` 会自动合并两个平台的条目。
