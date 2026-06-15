@@ -2102,6 +2102,83 @@ fn get_overlay_anchor() -> OverlayAnchor {
     OverlayAnchor { x: 120, y: 120, source: "fallback".to_string() }
 }
 
+/* ===== Announcement (official site) ===== */
+
+const ANNOUNCEMENT_URL: &str = "https://voicemind.top-list.top/announcement.json";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Announcement {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub url: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Fetch the latest announcement from the official website. Returns `Ok(None)`
+/// when the site is unreachable, the payload is malformed, or `enabled` is false
+/// — i.e. "not configured". The frontend just keeps the banner hidden then.
+#[tauri::command]
+pub async fn get_announcement() -> Result<Option<Announcement>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = match client.get(ANNOUNCEMENT_URL).send().await {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+
+    let v: serde_json::Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Ok(None),
+    };
+
+    if !v.get("enabled").and_then(|e| e.as_bool()).unwrap_or(false) {
+        return Ok(None);
+    }
+
+    let id = v
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return Ok(None);
+    }
+
+    Ok(Some(Announcement {
+        id,
+        title: v
+            .get("title")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        body: v
+            .get("body")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        kind: v
+            .get("type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("info")
+            .to_string(),
+        url: v.get("url").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        updated_at: v
+            .get("updated_at")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()),
+    }))
+}
+
 /* ===== Qwen3 ASR Commands ===== */
 
 #[tauri::command]

@@ -108,10 +108,12 @@ const recordsBatchCount = document.getElementById("records-batch-count");
 const updateResult = document.getElementById("update-result");
 const btnCheckUpdate = document.getElementById("btn-check-update");
 const btnOpenReleases = document.getElementById("btn-open-releases");
+const btnOpenWebsite = document.getElementById("btn-open-website");
 const btnUserGuide = document.getElementById("btn-user-guide");
 const btnToggleLog = document.getElementById("btn-toggle-log");
 const logPanel = document.getElementById("log-panel");
 const RELEASES_URL = "https://github.com/qingzhi0508/VoiceMind/releases";
+const OFFICIAL_WEBSITE_URL = "https://voicemind.top-list.top/";
 const VB_CABLE_OFFICIAL_URL = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
 const IS_PREVIEW_MAC = navigator.userAgent.includes("Mac");
 
@@ -1852,6 +1854,10 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       btnOpenReleases.addEventListener("click", () => shellOpen(RELEASES_URL));
     }
 
+    if (btnOpenWebsite) {
+      btnOpenWebsite.addEventListener("click", () => shellOpen(OFFICIAL_WEBSITE_URL));
+    }
+
     if (btnUserGuide) {
       // Handled in init() after onboarding is ready
     }
@@ -2467,6 +2473,44 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       };
     }
 
+    let activeAnnouncementId = null;
+
+    // 拉取官网公告并在首页展示。官网不可达 / 未配置（enabled:false）/ 已被用户关闭时
+    // 都保持隐藏（graceful），不弹任何错误。
+    async function loadAnnouncement() {
+      const banner = document.getElementById("announcement-banner");
+      if (!banner) return;
+      let ann;
+      try {
+        ann = await invoke("get_announcement");
+      } catch (e) {
+        console.warn("get_announcement failed:", e);
+        return;
+      }
+      if (!ann) return;
+      // 关闭过的公告按 id 记忆，避免重复打扰；换新公告（id 变化）会重新出现
+      const dismissed = localStorage.getItem("vm_dismissed_announcement");
+      if (dismissed && dismissed === ann.id) return;
+
+      const titleEl = document.getElementById("announcement-title");
+      const bodyEl = document.getElementById("announcement-body");
+      const linkEl = document.getElementById("announcement-link");
+      if (titleEl) titleEl.textContent = ann.title || "";
+      if (bodyEl) bodyEl.textContent = ann.body || "";
+      banner.className = `card announcement-banner announcement--${ann.kind || "info"}`;
+      if (linkEl) {
+        if (ann.url) {
+          linkEl.href = ann.url;
+          linkEl.textContent = t("announcement.view");
+          linkEl.hidden = false;
+        } else {
+          linkEl.hidden = true;
+        }
+      }
+      activeAnnouncementId = ann.id;
+      banner.hidden = false;
+    }
+
     async function init() {
       renderStatus(); renderHistory(); renderDevices(); renderActivity();
       // Check Tauri via invoke availability
@@ -2508,6 +2552,18 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         const verEl = document.getElementById("about-version");
         if (verEl) verEl.textContent = `Version ${state.currentVersion}`;
       } catch (e) { console.warn("get_version failed:", e); }
+
+      // 官方公告（失败 / 未配置时静默隐藏）
+      const dismissAnnouncementBtn = document.getElementById("announcement-dismiss");
+      if (dismissAnnouncementBtn) {
+        dismissAnnouncementBtn.setAttribute("aria-label", t("announcement.dismiss"));
+        dismissAnnouncementBtn.addEventListener("click", () => {
+          if (activeAnnouncementId) localStorage.setItem("vm_dismissed_announcement", activeAnnouncementId);
+          const ab = document.getElementById("announcement-banner");
+          if (ab) ab.hidden = true;
+        });
+      }
+      loadAnnouncement();
 
       // Auto check update after startup; keep failures silent until user checks manually.
       setTimeout(() => checkUpdate({ silent: true }), 3000);

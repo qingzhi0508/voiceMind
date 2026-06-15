@@ -503,6 +503,7 @@ fn main() {
             commands::check_local_asr,
             commands::test_asr_connection,
             commands::get_version,
+            commands::get_announcement,
             commands::get_app_debug_paths,
             commands::get_data_dir,
             commands::set_data_dir,
