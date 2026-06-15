@@ -12,6 +12,9 @@ debug.log
 **/src-tauri/history.json
 **/src-tauri/settings.json
 
+# Runtime artifact dirs (e.g. legacy model/binary downloads written next to exe or in CWD)
+com.voicemind.voiceinput/
+
 # Claude Code
 **/.claude/
 
