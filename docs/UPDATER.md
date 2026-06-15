@@ -205,6 +205,35 @@ npm run release:github:mac -- --skip-build
 
 发布后在 https://github.com/qingzhi0508/VoiceMind/releases 确认。
 
+### 构建注意：DMG 打包失败（hdiutil 残留挂载）
+
+`npm run tauri build` 偶发在 DMG 打包步骤失败，报：
+
+```
+failed to bundle project error running bundle_dmg.sh
+```
+
+绝大多数情况是**上一次（本次或更早）的 DMG 打包残留了一个读写挂载没卸载**，导致 `bundle_dmg.sh` 里的 `hdiutil` 创建/挂载冲突（Rust 编译和 `.app` 打包都正常，只是最后这步挂了）。排查与修复：
+
+```bash
+# 1. 看有没有残留挂载（rw.*.dmg 或 VoiceMind/dmg.* 卷）
+hdiutil info | grep -i "voicemind\|rw\.\|dmg\."
+ls /Volumes/
+
+# 2. 卸载残留卷（用 /Volumes 下的卷名；detach 失败可改 diskutil）
+hdiutil detach "/Volumes/<卷名>" -force        # 或： diskutil eject force diskN
+
+# 3. 清理 rw 中间产物
+rm -f src-tauri/target/release/bundle/macos/rw.*.dmg
+
+# 4. 重新构建（Rust 已缓存，只重跑打包，很快）
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run tauri build
+```
+
+> 提示：Tauri 打包器会**吞掉 `bundle_dmg.sh` 自身的 stderr**，npm 输出里只看得到 "failed to run bundle_dmg.sh"，真正的 hdiutil 错误看不到——所以直接按「残留挂载」排查，几乎都是这个原因。清掉后重试即可。
+
 ### 网络注意（国内）
 
 直连 GitHub 上传大文件（`.dmg`/`.app.tar.gz` 各 ~5MB）经常**卡住或报 `Post "https://api.github.com/graphql": EOF`**；小文件（`latest.json`/`.sig`）一般能传上。如果卡住：
