@@ -10,6 +10,7 @@ mod overlay;
 mod pairing;
 mod platform;
 pub mod qwen3_onnx;
+pub mod sensevoice;
 mod qwen_asr;
 mod settings;
 #[cfg(windows)]
