@@ -47,6 +47,7 @@ cpal = "0.15"
 sys-locale = "0.3"
 ble-peripheral-rust = "0.2"
 opus = "0.3"
+sherpa-onnx = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
