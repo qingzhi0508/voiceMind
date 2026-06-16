@@ -439,9 +439,19 @@ function isEngineSelectable(engine) {
 function getPreferredEngine() {
   const saved = state.settings && state.settings.asr_engine;
   if (saved === "cloud" && state.asrConfigured) return "cloud";
-  if (saved === "qwen3_local" && isEngineSelectable("qwen3_local")) return "qwen3_local";
+  // qwen3_local / sensevoice availability loads ASYNC after the first render.
+  // While their status is still loading, keep the saved selection rather than
+  // falling back to "local" — otherwise renderEngineSelection() clobbers the
+  // persisted choice on every startup before the async load confirms it.
+  if (saved === "qwen3_local") {
+    if (isEngineSelectable("qwen3_local")) return "qwen3_local";
+    if (!state.qwen3StatusLoaded) return "qwen3_local";
+  }
   if (saved === "third_party" && isEngineSelectable("third_party")) return "third_party";
-  if (saved === "sensevoice" && isEngineSelectable("sensevoice")) return "sensevoice";
+  if (saved === "sensevoice") {
+    if (isEngineSelectable("sensevoice")) return "sensevoice";
+    if (!state.sensevoiceStatusLoaded) return "sensevoice";
+  }
   if (saved === "local" && state.localAsrAvailable !== false) return "local";
   if (state.localAsrAvailable !== false) return "local";
   if (isEngineSelectable("qwen3_local")) return "qwen3_local";
@@ -1642,6 +1652,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             state.qwen3Models[m.size] = { downloaded: m.downloaded };
           });
         }
+        state.qwen3StatusLoaded = true;
         renderQwen3ModelCards();
         renderEngineSelection();
         // Re-evaluate engine selection now that qwen3 status is known
@@ -1775,6 +1786,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       try {
         const downloaded = await invoke("check_sensevoice_model");
         state.sensevoiceDownloaded = Boolean(downloaded);
+        state.sensevoiceStatusLoaded = true;
         renderSensevoiceCard();
         renderEngineSelection();
         // Re-evaluate engine selection now that sensevoice status is known
