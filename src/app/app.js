@@ -1267,10 +1267,12 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         renderEngineSelection();
         // Load third-party ASR settings
         await loadThirdPartySettings();
-        // Skip auto-select for qwen3_local since its status loads async later
-        // in loadQwen3Status(). Only auto-select if no engine saved or saved
-        // engine is definitely unavailable (not just not loaded yet).
-        if (!s.asr_engine || (!isEngineSelectable(s.asr_engine) && s.asr_engine !== "qwen3_local")) {
+        // Skip auto-select for engines whose download status loads async later
+        // (qwen3_local via loadQwen3Status, sensevoice via loadSensevoiceStatus).
+        // Only auto-select if no engine saved or saved engine is definitely
+        // unavailable (not just not loaded yet) — otherwise the saved selection
+        // is silently reverted on every restart while status is still loading.
+        if (!s.asr_engine || (!isEngineSelectable(s.asr_engine) && s.asr_engine !== "qwen3_local" && s.asr_engine !== "sensevoice")) {
           await selectAsrEngine(getPreferredEngine(), { silent: true });
         }
         if (s.theme) applyTheme(s.theme);
