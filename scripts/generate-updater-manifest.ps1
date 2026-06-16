@@ -31,7 +31,7 @@ if ($NotesPath) {
   if (-not (Test-Path -LiteralPath $NotesPath)) {
     throw "Notes file not found: $NotesPath"
   }
-  $notes = Get-Content -LiteralPath $NotesPath -Raw
+  $notes = [System.IO.File]::ReadAllText($NotesPath)
 }
 
 # ============================================================
@@ -59,7 +59,10 @@ if ($Repo -and $Tag) {
   }
 
   if ($downloaded) {
-    $existing = Get-Content -LiteralPath $tempManifest -Raw | ConvertFrom-Json
+    # Read as UTF-8 (auto-detects BOM). Get-Content's default encoding on
+    # Windows PowerShell 5.1 mangles multibyte chars (e.g. Chinese release
+    # notes from another platform's manifest) and breaks ConvertFrom-Json.
+    $existing = [System.IO.File]::ReadAllText($tempManifest) | ConvertFrom-Json
 
     # Version check: abort if existing version is newer
     $existingVersion = [string]$existing.version
@@ -131,7 +134,12 @@ if ($directory) {
   New-Item -ItemType Directory -Force -Path $directory | Out-Null
 }
 
-$manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath
+# Write UTF-8 WITHOUT BOM. Set-Content uses the system default encoding on
+# Windows PowerShell 5.1, corrupting non-ASCII notes; a BOM also trips
+# serde_json on the Tauri client side when it parses latest.json.
+$json = $manifest | ConvertTo-Json -Depth 6
+$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllText($OutputPath, $json, $utf8NoBom)
 
 $platList = ($platforms.Keys -join ", ")
 Write-Host "Updater manifest written to $OutputPath ($($platforms.Count) platform(s): $platList)"
