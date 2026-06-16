@@ -1627,6 +1627,18 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let samples = pcm_i16_to_f32(pcm_data);
             onnx_engine.transcribe(&samples, wav_info.sample_rate)?
         }
+        "sensevoice" => {
+            let audio_data = std::fs::read(&audio_path)
+                .map_err(|e| format!("Failed to read audio: {}", e))?;
+            let pcm_start = find_pcm_start(&audio_data)?;
+            let pcm_data = &audio_data[pcm_start..];
+            let wav_info = parse_wav_header(&audio_data)?;
+            let engine_guard = state.sensevoice_engine.lock().unwrap();
+            let sv_engine = engine_guard.as_ref()
+                .ok_or_else(|| "SenseVoice engine not loaded. Please load it first.".to_string())?;
+            let samples = pcm_i16_to_f32(pcm_data);
+            sv_engine.transcribe(&samples, wav_info.sample_rate)?
+        }
         _ => {
             // Default: local / system speech
             let language = settings.qwen3_asr.language.clone();
@@ -2344,6 +2356,73 @@ pub async fn get_qwen3_onnx_status(
             model_size: None,
         }),
     }
+}
+
+// ============================================================
+// SenseVoice ASR Commands
+// ============================================================
+
+#[tauri::command]
+pub async fn load_sensevoice_engine(state: State<'_, AppState>) -> Result<(), String> {
+    {
+        let guard = state.sensevoice_engine.lock().unwrap();
+        if guard.is_some() {
+            return Ok(()); // already loaded
+        }
+    }
+    if !crate::sensevoice::model::is_model_downloaded() {
+        return Err("SenseVoice model not downloaded".into());
+    }
+    let model_dir = crate::sensevoice::model::get_model_dir();
+    let engine_arc = state.sensevoice_engine.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::sensevoice::SenseVoiceEngine::new(&model_dir)
+    })
+    .await
+    .map_err(|e| format!("Task error: {}", e))?
+    .map(|engine| {
+        let mut guard = engine_arc.lock().unwrap();
+        *guard = Some(engine);
+        tracing::info!("SenseVoice engine loaded");
+    })
+}
+
+#[tauri::command]
+pub async fn unload_sensevoice_engine(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.sensevoice_engine.lock().unwrap();
+    *guard = None;
+    tracing::info!("SenseVoice engine unloaded");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_sensevoice_status(state: State<'_, AppState>) -> Result<bool, String> {
+    let guard = state.sensevoice_engine.lock().unwrap();
+    Ok(guard.is_some())
+}
+
+#[tauri::command]
+pub async fn check_sensevoice_model() -> Result<bool, String> {
+    Ok(crate::sensevoice::model::is_model_downloaded())
+}
+
+#[tauri::command]
+pub async fn download_sensevoice_model(app_handle: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    // Unload any loaded engine before replacing model files.
+    {
+        let mut guard = state.sensevoice_engine.lock().unwrap();
+        *guard = None;
+    }
+    crate::sensevoice::model::download_model(&app_handle).await
+}
+
+#[tauri::command]
+pub async fn delete_sensevoice_model(state: State<'_, AppState>) -> Result<(), String> {
+    {
+        let mut guard = state.sensevoice_engine.lock().unwrap();
+        *guard = None;
+    }
+    crate::sensevoice::model::delete_model()
 }
 
 // ============================================================
