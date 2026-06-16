@@ -331,6 +331,7 @@ impl PairingManager {
                 let last_seen = d.last_seen.map(|ts| {
                     let duration = UNIX_EPOCH + Duration::from_secs(ts);
                     chrono::DateTime::<chrono::Utc>::from(duration)
+                        .with_timezone(&chrono::Local)
                         .format("%Y-%m-%d %H:%M")
                         .to_string()
                 });
