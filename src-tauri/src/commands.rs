@@ -512,6 +512,8 @@ pub struct PairedDevice {
     pub id: String,
     pub name: String,
     pub last_seen: Option<String>,
+    /// "wifi" or "ble"
+    pub transport: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -744,7 +746,7 @@ pub async fn confirm_pairing(state: State<'_, AppState>, device_id: String, devi
         return Err("Not in pairing mode".to_string());
     }
 
-    manager.confirm_pairing(&device_id, &device_name);
+    manager.confirm_pairing(&device_id, &device_name, "wifi");
     Ok(true)
 }
 

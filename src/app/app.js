@@ -822,12 +822,15 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       if (recordsTotal) recordsTotal.textContent = t("records.total", { count: state.history.length });
     }
 
-    function createItem(title, detail, meta, action) {
+    function createItem(title, detail, meta, action, badge) {
       const el = document.createElement("div");
       el.className = "item";
       const main = document.createElement("div");
       main.className = "item-main";
-      main.innerHTML = `<div class="item-title">${escHtml(title)}</div><div class="item-detail">${escHtml(detail)}</div>`;
+      const titleHtml = badge
+        ? `<span class="item-badge">${escHtml(badge)}</span>${escHtml(title)}`
+        : escHtml(title);
+      main.innerHTML = `<div class="item-title">${titleHtml}</div><div class="item-detail">${escHtml(detail)}</div>`;
       const side = document.createElement("div");
       side.className = "item-meta";
       side.textContent = meta || "";
@@ -1029,7 +1032,8 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             await refreshDevices();
           } catch (e) { toast(`\u79fb\u9664\u8bbe\u5907\u5931\u8d25: ${e}`); }
         });
-        return createItem(d.name || t("device.unnamed"), d.last_seen ? t("device.lastSeen", { time: d.last_seen }) : t("device.id", { id: d.id }), "", btn);
+        const badge = d.transport === "ble" ? t("device.transport.ble") : (d.transport === "wifi" ? t("device.transport.wifi") : null);
+        return createItem(d.name || t("device.unnamed"), d.last_seen ? t("device.lastSeen", { time: d.last_seen }) : t("device.id", { id: d.id }), "", btn, badge);
       });
     }
 
@@ -2448,6 +2452,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             state.deviceName = p.device_name || null;
             state.transport = "ble";
             renderStatus();
+            refreshDevices();
           }
         } else if (p.state === "advertising" || p.state === "uninitialized" || p.state === "error") {
           if (state.transport === "ble") {

@@ -1545,7 +1545,7 @@ async fn handle_pair_confirm(
         .await;
     }
 
-    let secret_key = manager.confirm_pairing(&payload.ios_id, &payload.ios_name);
+    let secret_key = manager.confirm_pairing(&payload.ios_id, &payload.ios_name, "wifi");
     info!(
         "Pairing CONFIRMED! secret_key generated for device {} ({})",
         payload.ios_name, payload.ios_id

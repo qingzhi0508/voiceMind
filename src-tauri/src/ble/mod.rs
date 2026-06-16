@@ -847,7 +847,7 @@ impl BleManager {
                 Self::send_error_notification(peripheral, "Invalid pairing code").await;
                 return;
             }
-            let key = mgr_guard.confirm_pairing(&payload.ios_id, &payload.ios_name);
+            let key = mgr_guard.confirm_pairing(&payload.ios_id, &payload.ios_name, "ble");
             key
         };
 

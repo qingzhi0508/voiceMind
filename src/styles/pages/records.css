@@ -122,6 +122,18 @@
   font-size: 14px;
   margin-bottom: 4px;
 }
+.item-badge {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+}
 .item-detail {
   color: var(--text-secondary);
   line-height: 1.5;

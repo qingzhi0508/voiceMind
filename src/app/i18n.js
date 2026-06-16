@@ -171,6 +171,8 @@ const messages = {
     "device.unnamed": "未命名设备",
     "device.lastSeen": "最后在线: {time}",
     "device.id": "设备 ID: {id}",
+    "device.transport.wifi": "WiFi",
+    "device.transport.ble": "蓝牙",
   },
   "en-US": {
     "nav.home": "Home",
@@ -341,6 +343,8 @@ const messages = {
     "device.unnamed": "Unnamed Device",
     "device.lastSeen": "Last seen: {time}",
     "device.id": "Device ID: {id}",
+    "device.transport.wifi": "WiFi",
+    "device.transport.ble": "Bluetooth",
   },
 };
 

@@ -15,6 +15,14 @@ pub struct PairedDeviceData {
     pub paired_at: u64,
     pub last_seen: Option<u64>,
     pub auto_reconnect: bool,
+    /// How this device was paired: "wifi" or "ble". Older records written
+    /// before this field existed default to "wifi".
+    #[serde(default = "default_transport")]
+    pub transport: String,
+}
+
+fn default_transport() -> String {
+    "wifi".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,13 +222,14 @@ impl PairingManager {
 
     /// Confirm pairing and generate secret key
     /// Returns the generated secret key
-    pub fn confirm_pairing(&mut self, device_id: &str, device_name: &str) -> String {
+    pub fn confirm_pairing(&mut self, device_id: &str, device_name: &str, transport: &str) -> String {
         let secret_key = generate_secret_key();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
 
+        let transport = if transport.is_empty() { "wifi" } else { transport };
         let device = PairedDeviceData {
             id: device_id.to_string(),
             name: device_name.to_string(),
@@ -228,6 +237,7 @@ impl PairingManager {
             paired_at: now,
             last_seen: Some(now),
             auto_reconnect: true,
+            transport: transport.to_string(),
         };
 
         self.paired_devices.insert(device_id.to_string(), device);
@@ -329,6 +339,7 @@ impl PairingManager {
                     id: d.id.clone(),
                     name: d.name.clone(),
                     last_seen,
+                    transport: d.transport.clone(),
                 }
             })
             .collect()
