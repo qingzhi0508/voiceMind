@@ -15,6 +15,24 @@ use tokio::sync::{Mutex, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+/// Poll an Arc<Mutex<Option<E>>> until it is Some or `timeout_secs` elapse.
+async fn wait_for_engine_loaded<E>(
+    engine: &Arc<std::sync::Mutex<Option<E>>>,
+    timeout_secs: u64,
+) -> bool {
+    let mut waited = 0u64;
+    loop {
+        if engine.lock().unwrap().is_some() {
+            return true;
+        }
+        if waited >= timeout_secs {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        waited += 1;
+    }
+}
+
 /// Global virtual microphone reference — updated from commands when starting/stopping.
 static VIRTUAL_MIC: std::sync::RwLock<Option<Arc<crate::virtual_mic::PcmQueue>>> =
     std::sync::RwLock::new(None);
@@ -461,6 +479,8 @@ pub struct ConnectionManager {
     qwen3_onnx_engine:
         Option<Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<Arc<std::sync::atomic::AtomicBool>>,
+    sensevoice_engine:
+        Option<Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>>,
 }
 
 impl ConnectionManager {
@@ -477,6 +497,7 @@ impl ConnectionManager {
             settings_store: None,
             qwen3_onnx_engine: None,
             onnx_loading: None,
+            sensevoice_engine: None,
         }
     }
 
@@ -507,6 +528,13 @@ impl ConnectionManager {
         self.onnx_loading = Some(flag);
     }
 
+    pub fn set_sensevoice_engine(
+        &mut self,
+        engine: Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    ) {
+        self.sensevoice_engine = Some(engine);
+    }
+
     pub async fn start_server(
         &mut self,
         port: u16,
@@ -525,6 +553,7 @@ impl ConnectionManager {
         self.settings_store = Some(settings_store.clone());
         let onnx_engine = self.qwen3_onnx_engine.clone();
         let onnx_loading = self.onnx_loading.clone();
+        let sensevoice_engine = self.sensevoice_engine.clone();
         let addr = format!("0.0.0.0:{port}");
         let socket = socket2::Socket::new(
             socket2::Domain::IPV4,
@@ -572,6 +601,8 @@ impl ConnectionManager {
                                 let settings_store = settings_store.clone();
                                 let onnx_engine_clone = onnx_engine.as_ref().map(|e| e.clone());
                                 let onnx_loading_clone = onnx_loading.clone();
+                                let sensevoice_engine_clone =
+                                    sensevoice_engine.as_ref().map(|e| e.clone());
                                 tokio::spawn(async move {
                                     if let Err(err) = handle_connection(
                                         conn_id,
@@ -584,6 +615,7 @@ impl ConnectionManager {
                                         settings_store,
                                         onnx_engine_clone,
                                         onnx_loading_clone,
+                                        sensevoice_engine_clone,
                                     )
                                     .await
                                     {
@@ -839,6 +871,7 @@ impl ConnectionManager {
                         .ok_or("Settings store not initialized")?,
                     self.qwen3_onnx_engine.as_ref(),
                     self.onnx_loading.as_ref(),
+                    self.sensevoice_engine.as_ref(),
                 )
                 .await
             }
@@ -864,6 +897,7 @@ impl ConnectionManager {
                     self.settings_store.as_ref()
                         .ok_or("Settings store not initialized")?,
                     self.qwen3_onnx_engine.as_ref(),
+                    self.sensevoice_engine.as_ref(),
                 )
                 .await
             }
@@ -953,6 +987,7 @@ async fn handle_connection(
     settings_store: Arc<Mutex<crate::settings::SettingsStore>>,
     onnx_engine: Option<Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<Arc<std::sync::atomic::AtomicBool>>,
+    sensevoice_engine: Option<Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>>,
 ) -> Result<(), String> {
     info!("handle_connection START: conn_id={}", conn_id);
     let (reader, writer) = stream.into_split();
@@ -1017,6 +1052,7 @@ async fn handle_connection(
         &settings_store,
         onnx_engine.as_ref(),
         onnx_loading.as_ref(),
+        sensevoice_engine.as_ref(),
     )
     .await;
 
@@ -1070,6 +1106,9 @@ async fn read_loop(
     settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
     onnx_engine: Option<&Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<&Arc<std::sync::atomic::AtomicBool>>,
+    sensevoice_engine: Option<
+        &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    >,
 ) -> Result<(), String> {
     loop {
         let mut length_buf = [0_u8; 4];
@@ -1112,6 +1151,7 @@ async fn read_loop(
             settings_store,
             onnx_engine,
             onnx_loading,
+            sensevoice_engine,
         )
         .await?;
     }
@@ -1128,6 +1168,9 @@ async fn process_message(
     settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
     onnx_engine: Option<&Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<&Arc<std::sync::atomic::AtomicBool>>,
+    sensevoice_engine: Option<
+        &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    >,
 ) -> Result<(), String> {
     let message_type = MessageType::from_str(&envelope.type_)
         .ok_or_else(|| format!("Unknown message type: {}", envelope.type_))?;
@@ -1194,6 +1237,7 @@ async fn process_message(
                 settings_store,
                 onnx_engine,
                 onnx_loading,
+                sensevoice_engine,
             )
             .await
         }
@@ -1210,6 +1254,7 @@ async fn process_message(
                 asr_provider,
                 settings_store,
                 onnx_engine,
+                sensevoice_engine,
             )
             .await
         }
@@ -1764,6 +1809,9 @@ async fn handle_audio_start(
     settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
     onnx_engine: Option<&Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<&Arc<std::sync::atomic::AtomicBool>>,
+    sensevoice_engine: Option<
+        &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    >,
 ) -> Result<(), String> {
     let payload: AudioStartPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid audioStart payload: {}", e))?;
@@ -1869,6 +1917,39 @@ async fn handle_audio_start(
     } else {
         (None, None)
     };
+
+    // Auto-load SenseVoice engine in background if selected and not yet loaded.
+    if asr_engine == "sensevoice" {
+        if let Some(sv_engine) = sensevoice_engine {
+            let needs_load = sv_engine.lock().unwrap().is_none();
+            if needs_load && crate::sensevoice::model::is_model_downloaded() {
+                let model_dir = crate::sensevoice::model::get_model_dir();
+                let sv_bg = sv_engine.clone();
+                tokio::spawn(async move {
+                    let res = tokio::task::spawn_blocking(move || {
+                        crate::sensevoice::SenseVoiceEngine::new(&model_dir)
+                    })
+                    .await;
+                    match res {
+                        Ok(Ok(engine)) => {
+                            *sv_bg.lock().unwrap() = Some(engine);
+                            info!("SenseVoice engine auto-loaded (background)");
+                        }
+                        Ok(Err(e)) => warn!("SenseVoice auto-load failed: {}", e),
+                        Err(e) => warn!("SenseVoice auto-load task error: {}", e),
+                    }
+                });
+            } else if needs_load {
+                let emitter = event_emitter.lock().await;
+                emitter.emit_error(
+                    "asr_sensevoice_not_loaded".to_string(),
+                    "SenseVoice model not downloaded. Please download in settings first."
+                        .to_string(),
+                    true,
+                );
+            }
+        }
+    }
 
     // Start ONNX streaming recognition when using qwen3_onnx engine
     let qwen3_onnx_state = if asr_engine == "qwen3_onnx" {
@@ -2551,6 +2632,9 @@ async fn handle_audio_end(
     asr_provider: &Arc<Mutex<Option<crate::asr::VolcengineProvider>>>,
     settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
     onnx_engine: Option<&Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
+    sensevoice_engine: Option<
+        &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    >,
 ) -> Result<(), String> {
     let payload: AudioEndPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid audioEnd payload: {}", e))?;
@@ -2906,6 +2990,41 @@ async fn handle_audio_end(
             }
         } else {
             Err("ONNX engine not available".to_string())
+        }
+    } else if asr_engine == "sensevoice" {
+        // SenseVoice is offline: transcribe the full recorded buffer.
+        if let Some(sv_engine) = sensevoice_engine {
+            let loaded = wait_for_engine_loaded(sv_engine, 90).await;
+            if !loaded {
+                let emitter2 = event_emitter.lock().await;
+                emitter2.emit_error(
+                    "asr_sensevoice_failed".to_string(),
+                    "SenseVoice engine failed to load within 90 seconds".to_string(),
+                    true,
+                );
+                return Err("SenseVoice engine failed to load".to_string());
+            }
+            let f32_samples: Vec<f32> = audio_data
+                .chunks(2)
+                .filter_map(|c| {
+                    if c.len() == 2 {
+                        Some(i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let engine_guard = sv_engine.lock().unwrap();
+            match engine_guard.as_ref() {
+                Some(engine) => match engine.transcribe(&f32_samples, 16000) {
+                    Ok(t) if !t.trim().is_empty() => Ok(t),
+                    Ok(_) => Err("SenseVoice recognition returned empty".to_string()),
+                    Err(e) => Err(format!("SenseVoice recognition failed: {}", e)),
+                },
+                None => Err("SenseVoice engine not loaded".to_string()),
+            }
+        } else {
+            Err("SenseVoice engine not available".to_string())
         }
     } else {
         // Local ASR via SAPI

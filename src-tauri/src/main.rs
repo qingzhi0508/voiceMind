@@ -260,6 +260,7 @@ fn main() {
             let settings_store = app.state::<AppState>().settings_store.clone();
             let onnx_engine = app.state::<AppState>().qwen3_onnx_engine.clone();
             let onnx_loading = app.state::<AppState>().onnx_loading.clone();
+            let sensevoice_engine = app.state::<AppState>().sensevoice_engine.clone();
             let app_handle = app.handle().clone();
             let server_port = init_settings.server_port;
             let auto_start_ble = init_settings.ble_active;
@@ -281,6 +282,7 @@ fn main() {
                     let mut conn_mgr_guard = conn_mgr.lock().await;
                     conn_mgr_guard.set_onnx_engine(onnx_engine);
                     conn_mgr_guard.set_onnx_loading(onnx_loading);
+                    conn_mgr_guard.set_sensevoice_engine(sensevoice_engine);
                 }
 
                 // Start WebSocket server
