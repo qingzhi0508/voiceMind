@@ -98,6 +98,7 @@ const speechEngineHint = document.getElementById("speech-engine-hint");
 const cloudEngineStatus = document.getElementById("engine-status-cloud");
 const qwen3EngineStatus = document.getElementById("engine-status-qwen3");
 const thirdPartyEngineStatus = document.getElementById("engine-status-third-party");
+const sensevoiceEngineStatus = document.getElementById("engine-status-sensevoice");
 const configPanel = document.getElementById("config-panel");
 const configPanelBackdrop = document.getElementById("config-panel-backdrop");
 const configPanelBack = document.getElementById("config-panel-back");
@@ -431,6 +432,7 @@ function isEngineSelectable(engine) {
   if (engine === "qwen3_local") return state.qwen3BinaryAvailable &&
     (state.qwen3Models["0.6b"].downloaded || state.qwen3Models["1.7b"].downloaded);
   if (engine === "third_party") return state.thirdPartyConfigured || Boolean(state.settings?.third_party_asr?.shortcut);
+  if (engine === "sensevoice") return state.sensevoiceDownloaded;
   return false;
 }
 
@@ -439,9 +441,11 @@ function getPreferredEngine() {
   if (saved === "cloud" && state.asrConfigured) return "cloud";
   if (saved === "qwen3_local" && isEngineSelectable("qwen3_local")) return "qwen3_local";
   if (saved === "third_party" && isEngineSelectable("third_party")) return "third_party";
+  if (saved === "sensevoice" && isEngineSelectable("sensevoice")) return "sensevoice";
   if (saved === "local" && state.localAsrAvailable !== false) return "local";
   if (state.localAsrAvailable !== false) return "local";
   if (isEngineSelectable("qwen3_local")) return "qwen3_local";
+  if (isEngineSelectable("sensevoice")) return "sensevoice";
   if (state.asrConfigured) return "cloud";
   if (isEngineSelectable("third_party")) return "third_party";
   return "local";
@@ -457,6 +461,10 @@ function setQwen3ConfigExpanded(expanded) {
 
 function setThirdPartyConfigExpanded(expanded) {
   if (expanded) openEngineConfig("third_party"); else closeEngineConfig();
+}
+
+function setSensevoiceConfigExpanded(expanded) {
+  if (expanded) openEngineConfig("sensevoice"); else closeEngineConfig();
 }
 
 function isThirdPartyVirtualMicReady(status = state.thirdPartyDriverStatus) {
@@ -608,6 +616,7 @@ function openEngineConfig(engine) {
     cloud: "Volcengine ASR",
     qwen3_local: "Qwen3-ASR",
     third_party: "第三方语音识别",
+    sensevoice: "SenseVoice",
   };
   if (configPanelTitle) configPanelTitle.textContent = titles[engine] || engine;
 
@@ -624,6 +633,10 @@ function openEngineConfig(engine) {
     } else if (engine === "third_party") {
       configPanelStatus.textContent = state.thirdPartyConfigured ? "已配置" : "未配置";
       configPanelStatus.classList.add(state.thirdPartyConfigured ? "available" : "warning");
+    } else if (engine === "sensevoice") {
+      const selectable = isEngineSelectable("sensevoice");
+      configPanelStatus.textContent = selectable ? "已就绪" : "未就绪";
+      configPanelStatus.classList.add(selectable ? "available" : "warning");
     }
   }
 
@@ -637,6 +650,7 @@ function openEngineConfig(engine) {
   state.asrConfigExpanded = engine === "cloud";
   state.qwen3ConfigExpanded = engine === "qwen3_local";
   state.thirdPartyConfigExpanded = engine === "third_party";
+  state.sensevoiceConfigExpanded = engine === "sensevoice";
 
   // Check accessibility permission for macOS when opening third-party config
   if (engine === "third_party") {
@@ -665,6 +679,8 @@ function updateSpeechEngineActions() {
     else hintText = "";
   } else if (focusEngine === "third_party") {
     hintText = state.thirdPartyConfigured ? "" : t("speech.thirdPartyHintMissing");
+  } else if (focusEngine === "sensevoice") {
+    hintText = state.sensevoiceDownloaded ? "" : t("speech.senseHintModelMissing");
   }
 
   if (cloudEngineStatus) {
@@ -697,6 +713,18 @@ function updateSpeechEngineActions() {
     thirdPartyEngineStatus.title = t("speech.thirdParty");
   }
 
+  if (sensevoiceEngineStatus) {
+    if (state.sensevoiceDownloaded) {
+      sensevoiceEngineStatus.textContent = t("speech.available");
+      sensevoiceEngineStatus.className = "engine-status available";
+    } else {
+      sensevoiceEngineStatus.textContent = t("speech.notDownloaded");
+      sensevoiceEngineStatus.className = "engine-status warning";
+    }
+    sensevoiceEngineStatus.disabled = false;
+    sensevoiceEngineStatus.title = t("speech.senseName");
+  }
+
   updateEngineHint(hintText);
 }
 function renderEngineSelection() {
@@ -710,7 +738,8 @@ function renderEngineSelection() {
     row.classList.toggle("locked",
       (engine === "cloud" && !state.asrConfigured) ||
       (engine === "qwen3_local" && !isEngineSelectable("qwen3_local")) ||
-      (engine === "third_party" && !isEngineSelectable("third_party"))
+      (engine === "third_party" && !isEngineSelectable("third_party")) ||
+      (engine === "sensevoice" && !isEngineSelectable("sensevoice"))
     );
     row.classList.toggle("unavailable",
       (engine === "local" && state.localAsrAvailable === false) ||
@@ -737,6 +766,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           cloud: "\u5df2\u5207\u6362\u5230 Volcengine ASR",
           qwen3_local: "\u5df2\u5207\u6362\u5230 Qwen3-ASR \u672c\u5730\u8bc6\u522b",
           third_party: "\u5df2\u5207\u6362\u5230\u7b2c\u4e09\u65b9\u8bed\u97f3\u8bc6\u522b",
+          sensevoice: "\u5df2\u5207\u6362\u5230 SenseVoice \u672c\u5730\u8bc6\u522b",
         };
         toast(labels[engine] || "\u5df2\u5207\u6362\u5f15\u64ce");
       }
@@ -1257,6 +1287,8 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             state.qwen3Models["0.6b"].downloaded = true;
           }
         } catch (e) { /* ONNX not available yet */ }
+        // Load SenseVoice status
+        await loadSensevoiceStatus();
       } catch (e) { console.error("loadSettings", e); }
     }
 
@@ -1736,6 +1768,93 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       saveQwen3ConfigBtn.addEventListener("click", saveQwen3Config);
     }
 
+    async function loadSensevoiceStatus() {
+      if (!state.isTauri) return;
+      try {
+        const downloaded = await invoke("check_sensevoice_model");
+        state.sensevoiceDownloaded = Boolean(downloaded);
+        renderSensevoiceCard();
+        renderEngineSelection();
+        // Re-evaluate engine selection now that sensevoice status is known
+        const saved = state.settings && state.settings.asr_engine;
+        if (saved && !isEngineSelectable(saved)) {
+          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        }
+      } catch (e) {
+        console.warn("loadSensevoiceStatus error:", e);
+      }
+    }
+
+    function renderSensevoiceCard() {
+      const statusEl = document.getElementById("sensevoice-status");
+      const btn = document.getElementById("sensevoice-btn");
+      if (!statusEl || !btn) return;
+
+      if (state.sensevoiceDownloading) {
+        statusEl.textContent = t("speech.downloading");
+        statusEl.className = "qwen3-model-status downloading";
+        btn.textContent = t("speech.downloading");
+        btn.className = "btn primary qwen3-action-btn";
+        btn.disabled = true;
+      } else if (state.sensevoiceDownloaded) {
+        statusEl.textContent = t("speech.downloaded");
+        statusEl.className = "qwen3-model-status downloaded";
+        btn.textContent = t("speech.delete");
+        btn.className = "btn danger qwen3-action-btn";
+        btn.disabled = false;
+      } else {
+        statusEl.textContent = t("speech.notDownloaded");
+        statusEl.className = "qwen3-model-status";
+        btn.textContent = t("speech.download");
+        btn.className = "btn primary qwen3-action-btn";
+        btn.disabled = false;
+      }
+    }
+
+    async function downloadSensevoice() {
+      if (!state.isTauri || state.sensevoiceDownloading) return;
+      state.sensevoiceDownloading = true;
+      renderSensevoiceCard();
+      try {
+        await invoke("download_sensevoice_model");
+      } catch (e) {
+        toast(`${t("speech.downloadFailed")}: ${e}`);
+        state.sensevoiceDownloading = false;
+        renderSensevoiceCard();
+      }
+    }
+
+    async function deleteSensevoice() {
+      if (!state.isTauri) return;
+      if (!confirm(t("speech.confirmDelete"))) return;
+      try {
+        await invoke("delete_sensevoice_model");
+        state.sensevoiceDownloaded = false;
+        toast("已删除 SenseVoice 模型");
+        renderSensevoiceCard();
+        renderEngineSelection();
+        const saved = state.settings && state.settings.asr_engine;
+        if (saved === "sensevoice") {
+          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        }
+      } catch (e) {
+        toast(String(e));
+      }
+    }
+
+    // SenseVoice model action button
+    const sensevoiceBtn = document.getElementById("sensevoice-btn");
+    if (sensevoiceBtn) {
+      sensevoiceBtn.addEventListener("click", event => {
+        event.stopPropagation();
+        if (state.sensevoiceDownloaded) {
+          deleteSensevoice();
+        } else {
+          downloadSensevoice();
+        }
+      });
+    }
+
 
     async function toggleService() {
       if (!state.isTauri) return;
@@ -1804,6 +1923,18 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
          if (engine === "third_party") {
            if (!state.thirdPartyConfigured) {
              openEngineConfig("third_party");
+             renderEngineSelection();
+             return;
+           }
+           closeEngineConfig();
+           await selectAsrEngine(engine);
+           return;
+         }
+
+         // SenseVoice engine
+         if (engine === "sensevoice") {
+           if (!isEngineSelectable("sensevoice")) {
+             openEngineConfig("sensevoice");
              renderEngineSelection();
              return;
            }
@@ -2058,6 +2189,15 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.pendingEngine = "third_party";
         openEngineConfig("third_party");
         updateSpeechEngineActions();
+      });
+    }
+    if (sensevoiceEngineStatus) {
+      sensevoiceEngineStatus.addEventListener("click", event => {
+        event.stopPropagation();
+        state.pendingEngine = "sensevoice";
+        openEngineConfig("sensevoice");
+        updateSpeechEngineActions();
+        loadSensevoiceStatus();
       });
     }
 
@@ -2435,6 +2575,35 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           // extracting
         } else if (p.status === "downloading") {
           state.qwen3BinaryDownloading = true;
+        }
+      }));
+      unlisteners.push(await listen("sensevoice-download-progress", event => {
+        const p = event.payload || {};
+        const bar = document.getElementById("sensevoice-progress-bar");
+        const text = document.getElementById("sensevoice-progress-text");
+        const fill = bar ? bar.querySelector(".qwen3-progress-fill") : null;
+        if (p.status === "downloading" || p.status === "extracting") {
+          if (bar) bar.hidden = false;
+          if (text) text.hidden = false;
+          const percent = Math.max(0, Math.min(100, Math.round(p.progress)));
+          if (fill) fill.style.width = `${percent}%`;
+          if (text) {
+            const currentFile = p.current_file || "";
+            const shortFile = currentFile.length > 30 ? "..." + currentFile.slice(-27) : currentFile;
+            const fileSuffix = shortFile ? ` - ${shortFile}` : "";
+            text.textContent = `${percent}%${fileSuffix}`;
+          }
+        } else if (p.status === "completed") {
+          if (bar) bar.hidden = true;
+          if (text) text.hidden = true;
+          state.sensevoiceDownloading = false;
+          state.sensevoiceDownloaded = true;
+          renderSensevoiceCard();
+          renderEngineSelection();
+          toast(t("speech.downloadComplete"));
+        } else if (p.status === "failed") {
+          state.sensevoiceDownloading = false;
+          renderSensevoiceCard();
         }
       }));
 

@@ -236,6 +236,15 @@
                   <button class="engine-status" id="engine-status-third-party" type="button">&#x914d;&#x7f6e;</button>
                   <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
+                <div class="engine-row" data-engine="sensevoice">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">SenseVoice (&#x672c;&#x5730; AI)</div>
+                    <div class="engine-langs">&#x591a;&#x8bed;&#x79cd;&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x7ea6; 120 MB</div>
+                  </div>
+                  <button class="engine-status" id="engine-status-sensevoice" type="button">&#x914d;&#x7f6e;</button>
+                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
               </div>
               <div id="speech-engine-hint" class="engine-hint">&#x70b9;&#x51fb;&#x5f15;&#x64ce;&#x67e5;&#x770b;&#x53ef;&#x7528;&#x72b6;&#x6001;&#x548c;&#x914d;&#x7f6e;&#x5165;&#x53e3;&#x3002;</div>
             </div>
@@ -374,6 +383,25 @@
                 </div>
                 <div class="toolbar">
                   <button id="save-qwen3-config" class="btn primary" type="button">&#x4fdd;&#x5b58;&#x914d;&#x7f6e;</button>
+                </div>
+              </div>
+
+              <!-- SenseVoice config -->
+              <div class="config-section" id="config-sensevoice" hidden>
+                <p class="config-desc">&#x4ece; GitHub &#x4e0b;&#x8f7d;&#x6a21;&#x578b;&#x5230;&#x672c;&#x5730;&#xff0c;&#x4e0b;&#x8f7d;&#x5b8c;&#x6210;&#x540e;&#x5373;&#x53ef;&#x4f7f;&#x7528;&#x591a;&#x8bed;&#x79cd;&#x79bb;&#x7ebf;&#x8bc6;&#x522b;&#x3002;</p>
+                <div id="sensevoice-model-cards" class="qwen3-model-cards">
+                  <div class="qwen3-model-card" data-model="sensevoice">
+                    <div class="qwen3-model-header">
+                      <label class="qwen3-model-select">
+                        <div class="qwen3-model-name">SenseVoice-Small (int8)</div>
+                      </label>
+                      <span class="qwen3-model-size">&#x7ea6; 120 MB</span>
+                    </div>
+                    <div class="qwen3-model-status" id="sensevoice-status">&#x672a;&#x4e0b;&#x8f7d;</div>
+                    <div class="qwen3-progress-bar" id="sensevoice-progress-bar" hidden><div class="qwen3-progress-fill"></div></div>
+                    <div class="qwen3-progress-text" id="sensevoice-progress-text" hidden></div>
+                    <button class="btn primary qwen3-action-btn" id="sensevoice-btn" type="button">&#x4e0b;&#x8f7d;</button>
+                  </div>
                 </div>
               </div>
 
