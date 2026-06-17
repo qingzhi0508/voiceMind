@@ -529,13 +529,22 @@
             </div>
           </div>
           <div class="card">
+            <h3>&#x5f3a;&#x8c03;&#x8272;</h3>
+            <div class="seg-picker" id="accent-picker">
+              <button class="seg" data-val="coral">&#x73ca;&#x745a;&#x7ea2;</button>
+              <button class="seg" data-val="indigo">&#x9756;&#x84dd;</button>
+              <button class="seg" data-val="violet">&#x7d2b;&#x8272;</button>
+              <button class="seg active" data-val="amber">&#x7425;&#x73c0;</button>
+            </div>
+          </div>
+          <div class="card">
             <h3>&#x670d;&#x52a1;&#x7aef;&#x53e3;</h3>
-            <input id="setting-port" type="number" min="1024" max="65535" value="8765" style="border-radius:10px;border:1px solid var(--cardBorder);padding:10px 14px;font:inherit;font-size:14px;color:var(--primaryText);background:var(--softSurface);max-width:200px">
+            <input id="setting-port" type="number" min="1024" max="65535" value="8765" class="search-input" style="max-width:220px">
           </div>
           <div class="card">
             <h3>&#x6570;&#x636e;&#x4fdd;&#x5b58;&#x76ee;&#x5f55;</h3>
             <div class="data-dir-row">
-              <input id="setting-data-dir" type="text" readonly style="flex:1;border-radius:10px;border:1px solid var(--cardBorder);padding:10px 14px;font:inherit;font-size:14px;color:var(--primaryText);background:var(--softSurface);cursor:default" placeholder="&#x9ed8;&#x8ba4;&#x8def;&#x5f84;">
+              <input id="setting-data-dir" type="text" readonly class="search-input" style="flex:1;cursor:default" placeholder="&#x9ed8;&#x8ba4;&#x8def;&#x5f84;">
               <button id="btn-browse-data-dir" class="btn secondary" type="button">&#x6d4f;&#x89c8;</button>
               <button id="btn-reset-data-dir" class="btn secondary" type="button">&#x91cd;&#x7f6e;</button>
             </div>

@@ -87,13 +87,13 @@
   color: var(--text-primary);
 }
 .nav-item.active {
-  color: #FFFFFF;
-  background: var(--sidebar-active);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 [data-theme="dark"] .nav-item.active {
-  background: var(--dark-elevated);
-  color: var(--dark-text);
+  background: var(--accent-soft);
+  color: var(--text-primary);
 }
 
 /* Nav icon */
@@ -121,11 +121,12 @@
   color: var(--text-primary);
 }
 .nav-item.active .nav-icon {
-  background: rgba(255,255,255,0.15);
-  color: #FFFFFF;
+  background: var(--accent);
+  color: var(--accent-on);
 }
 [data-theme="dark"] .nav-item.active .nav-icon {
-  background: rgba(255,255,255,0.08);
+  background: var(--accent);
+  color: var(--accent-on);
 }
 
 /* Sidebar status */
@@ -152,15 +153,15 @@
 }
 .dot.connected {
   background: var(--accent-success);
-  box-shadow: 0 0 0 4px rgba(89,166,89,0.14);
+  box-shadow: 0 0 0 4px rgba(var(--green-rgb),0.14);
 }
 .dot.listening {
   background: var(--accent-danger);
-  box-shadow: 0 0 0 4px rgba(214,87,69,0.14);
+  box-shadow: 0 0 0 4px rgba(var(--red-rgb),0.14);
 }
 .dot.connecting {
   background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(194,125,41,0.14);
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb),0.14);
 }
 .sidebar-status strong {
   color: var(--title);

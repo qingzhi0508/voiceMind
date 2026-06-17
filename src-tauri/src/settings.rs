@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 fn default_theme() -> String {
     "system".to_string()
 }
+fn default_accent() -> String {
+    "amber".to_string()
+}
 fn default_retention_days() -> u32 {
     30
 }
@@ -39,6 +42,8 @@ pub struct Settings {
     pub hotkey: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_accent")]
+    pub accent: String,
     #[serde(default = "default_retention_days")]
     pub history_retention_days: u32,
     #[serde(default)]
@@ -221,6 +226,7 @@ impl Default for Settings {
             server_port: 8765,
             hotkey: "".to_string(),
             theme: "system".to_string(),
+            accent: "amber".to_string(),
             history_retention_days: 30,
             asr_engine: "cloud".to_string(),
             bonjour: BonjourSettings { enabled: true },

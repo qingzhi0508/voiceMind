@@ -11,14 +11,14 @@
   color: var(--text-secondary);
 }
 .perm-status.granted {
-  background: rgba(89,166,89,0.08);
-  border-color: rgba(89,166,89,0.20);
+  background: rgba(var(--green-rgb),0.08);
+  border-color: rgba(var(--green-rgb),0.20);
   color: var(--accent-success);
 }
 .perm-status.denied {
-  background: rgba(194,125,41,0.12);
-  border-color: rgba(194,125,41,0.32);
-  color: #86611d;
+  background: var(--accent-soft);
+  border-color: rgba(var(--accent-rgb),0.32);
+  color: var(--accent);
 }
 .perm-status.checking {
   background: rgba(107,107,107,0.06);

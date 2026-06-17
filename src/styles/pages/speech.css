@@ -104,9 +104,9 @@
   border-radius: 999px;
   flex-shrink: 0;
 }
-.config-panel-status.available { background: rgba(89,166,89,0.12); color: var(--accent-success); }
-.config-panel-status.warning { background: rgba(194,125,41,0.14); color: var(--accent); }
-.config-panel-status.unavailable { background: rgba(214,87,69,0.12); color: var(--accent-danger); }
+.config-panel-status.available { background: rgba(var(--green-rgb),0.12); color: var(--accent-success); }
+.config-panel-status.warning { background: rgba(var(--accent-rgb),0.14); color: var(--accent); }
+.config-panel-status.unavailable { background: rgba(var(--red-rgb),0.12); color: var(--accent-danger); }
 
 /* Config panel body */
 .config-panel-body {
@@ -192,7 +192,7 @@
 }
 .profile-tab.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-on);
   border-color: var(--accent);
 }
 .profile-tab.active .profile-tab-lock { filter: brightness(2); }
@@ -216,7 +216,7 @@
   display: inline-flex !important;
   align-items: center;
   gap: 4px;
-  background: rgba(214,87,69,0.08);
+  background: rgba(var(--red-rgb),0.08);
   border-color: var(--accent-danger);
   color: var(--accent-danger);
 }
@@ -379,8 +379,8 @@
 .volc-badge {
   font-size: 11px;
   font-weight: 600;
-  color: #FFFFFF;
-  background: linear-gradient(180deg, var(--amber-400), var(--accent));
+  color: var(--accent-on);
+  background: linear-gradient(180deg, var(--accent-light), var(--accent));
   padding: 3px 9px;
   border-radius: 999px;
   white-space: nowrap;
@@ -426,7 +426,7 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .engine-row:not(.selected):hover {
-  border-color: rgba(194,125,41,0.28);
+  border-color: rgba(var(--accent-rgb),0.28);
 }
 .engine-row.locked { opacity: 0.84; }
 .engine-row.unavailable { cursor: not-allowed; opacity: 0.62; }
@@ -486,15 +486,15 @@ button.engine-status {
 }
 button.engine-status:hover { filter: brightness(1.08); transform: scale(1.04); }
 .engine-status.available {
-  background: rgba(89,166,89,0.12);
+  background: rgba(var(--green-rgb),0.12);
   color: var(--accent-success);
 }
 .engine-status.warning {
-  background: rgba(194,125,41,0.14);
+  background: rgba(var(--accent-rgb),0.14);
   color: var(--accent);
 }
 .engine-status.error {
-  background: rgba(214,87,69,0.12);
+  background: rgba(var(--red-rgb),0.12);
   color: var(--accent-danger);
 }
 .engine-hint {
@@ -571,11 +571,11 @@ button.engine-status:hover { filter: brightness(1.08); transform: scale(1.04); }
   border-radius: 999px;
   display: inline-block;
   margin-bottom: 10px;
-  background: rgba(194,125,41,0.14);
+  background: rgba(var(--accent-rgb),0.14);
   color: var(--accent);
 }
 .qwen3-model-status.downloaded {
-  background: rgba(89,166,89,0.12);
+  background: rgba(var(--green-rgb),0.12);
   color: var(--accent-success);
 }
 .qwen3-model-status.downloading {

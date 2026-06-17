@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { pages, navItems } from "./dom.js";
-import { applyTheme } from "./theme.js";
+import { applyTheme, applyAccent } from "./theme.js";
 import { t } from "./i18n.js";
 
 export function closeEngineConfig() {
@@ -53,6 +53,7 @@ export function bindSegmentedPickers({ onDataFilterChange, onLanguageChange } = 
         picker.querySelectorAll(".seg").forEach(button => button.classList.remove("active"));
         seg.classList.add("active");
         if (picker.id === "theme-picker") applyTheme(seg.dataset.val);
+        if (picker.id === "accent-picker") applyAccent(seg.dataset.val);
         if (picker.id === "lang-picker" && onLanguageChange) onLanguageChange(seg.dataset.val);
         if (picker.id === "data-filter" && onDataFilterChange) onDataFilterChange(seg.dataset.filter);
       });

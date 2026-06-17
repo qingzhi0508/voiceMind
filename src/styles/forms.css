@@ -56,8 +56,8 @@
   transition: all var(--duration-quick) var(--ease-gentle);
 }
 .seg.active {
-  background: linear-gradient(180deg, var(--amber-400), var(--accent));
-  color: #FFFFFF;
+  background: linear-gradient(180deg, var(--accent-light), var(--accent));
+  color: var(--accent-on);
   font-weight: 600;
 }
 
@@ -150,17 +150,17 @@
   background: var(--input-bg);
 }
 .driver-status-card.installed {
-  border-color: rgba(76, 149, 108, 0.45);
-  background: rgba(76, 149, 108, 0.08);
+  border-color: rgba(var(--green-rgb), 0.45);
+  background: rgba(var(--green-rgb), 0.08);
 }
 .driver-status-card.missing,
 .driver-status-card.checking {
-  border-color: rgba(194, 125, 41, 0.35);
-  background: rgba(194, 125, 41, 0.08);
+  border-color: rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.08);
 }
 .driver-status-card.unsupported {
-  border-color: rgba(214, 87, 69, 0.38);
-  background: rgba(214, 87, 69, 0.08);
+  border-color: rgba(var(--red-rgb), 0.38);
+  background: rgba(var(--red-rgb), 0.08);
 }
 .driver-status-main {
   display: flex;

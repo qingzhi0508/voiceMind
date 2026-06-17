@@ -1,6 +1,7 @@
 /* ============================================================
-   VoiceMind — Warm Amber/Cream Design System
+   VoiceMind — Bright White Design System + switchable accents
    Entry point: imports all modular stylesheets
+   Switch accent via <html data-accent="coral|indigo|violet|amber">
    ============================================================ */
 
 @import './tokens.css';
