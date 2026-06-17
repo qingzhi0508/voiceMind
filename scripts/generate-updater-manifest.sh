@@ -82,7 +82,7 @@ if [[ -n "$REPO" && -n "$TAG" ]]; then
   TEMP_MANIFEST="$(mktemp)"
   if gh release download "$TAG" --repo "$REPO" --pattern "latest.json" --dir "$(dirname "$TEMP_MANIFEST")" --clobber 2>/dev/null; then
     # gh downloads with original filename, find it
-    DOWNLOADED="$(find "$(dirname "$TEMP_MANIFEST")" -name "latest.json" -newer "$TEMP_MANIFEST" 2>/dev/null | head -1)"
+    DOWNLOADED="$(find "$(dirname "$TEMP_MANIFEST")" -name "latest.json" -newer "$TEMP_MANIFEST" 2>/dev/null | head -1 || true)"
     if [[ -z "$DOWNLOADED" ]]; then
       # Fallback: try direct path
       DOWNLOADED="$(dirname "$TEMP_MANIFEST")/latest.json"
