@@ -546,6 +546,7 @@ fn main() {
             commands::get_third_party_settings,
             commands::check_third_party_virtual_audio_driver,
             commands::install_voicemind_mic_driver,
+            commands::uninstall_voicemind_mic_driver,
             commands::save_third_party_settings,
             commands::get_third_party_profiles,
             commands::save_third_party_profile,

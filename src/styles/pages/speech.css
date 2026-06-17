@@ -48,9 +48,6 @@
   flex-direction: column;
   overflow: hidden;
 }
-[data-theme="dark"] .config-panel {
-  background: var(--dark-card);
-}
 #speech.panel-open .config-panel {
   transform: translateX(0);
   box-shadow: -20px 0 48px rgba(26,26,26,0.10);

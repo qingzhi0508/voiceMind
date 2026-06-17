@@ -495,6 +495,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   const desc = document.getElementById("tp-driver-desc");
   const officialBtn = document.getElementById("tp-driver-open-official");
   const installBtn = document.getElementById("tp-driver-install");
+  const uninstallBtn = document.getElementById("tp-driver-uninstall");
   const recheckBtn = document.getElementById("tp-driver-recheck");
   const vmicEl = document.getElementById("tp-use-virtual-mic");
   if (!card || !icon || !title || !desc) return;
@@ -504,6 +505,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   const isMac = isThirdPartyDriverMac(status);
 
   card.classList.remove("checking", "installed", "missing", "unsupported");
+  if (uninstallBtn) uninstallBtn.hidden = true;
 
   if (state.thirdPartyDriverChecking || !status) {
     card.classList.add("checking");
@@ -550,6 +552,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
     if (vmicEl) vmicEl.disabled = false;
     if (officialBtn && !isMac) officialBtn.hidden = true;
     if (installBtn) installBtn.style.display = "none";
+    if (uninstallBtn) uninstallBtn.hidden = !isMac;
     return;
   }
 
@@ -2374,6 +2377,26 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       } finally {
         btn.disabled = false;
         btn.textContent = "安装 VoiceMind Mic";
+      }
+    });
+    document.getElementById("tp-driver-uninstall")?.addEventListener("click", async () => {
+      const btn = document.getElementById("tp-driver-uninstall");
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "正在卸载...";
+      try {
+        const result = await window.__TAURI_INTERNALS__.invoke("uninstall_voicemind_mic_driver");
+        toast(result || "卸载成功");
+        await checkThirdPartyDriverStatus({ showToast: true });
+      } catch (err) {
+        if (String(err).includes("cancelled") || String(err).includes("取消")) {
+          toast("卸载已取消");
+        } else {
+          toast("卸载失败：" + err);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "卸载驱动";
       }
     });
     document.getElementById("tp-driver-recheck")?.addEventListener("click", () => {

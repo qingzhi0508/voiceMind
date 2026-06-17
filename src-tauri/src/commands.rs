@@ -2564,7 +2564,7 @@ pub async fn check_third_party_virtual_audio_driver() -> Result<ThirdPartyVirtua
             installed,
             status: status.to_string(),
             required_driver: "VoiceMind Mic".to_string(),
-            official_url: "voicemind-internal".to_string(),
+            official_url: String::new(),
             install_integration_allowed: true,
             device_names: crate::virtual_mic::list_devices().unwrap_or_default(),
             message,
@@ -2643,6 +2643,55 @@ do shell script "mkdir -p '{target_dir}' && rm -rf '{target}' && cp -R '{src}' '
                 Err("用户取消了安装。".to_string())
             } else {
                 Err(format!("安装失败: {}", stderr))
+            }
+        }
+    }
+}
+
+/// Uninstall VoiceMindMic.driver from /Library/Audio/Plug-Ins/HAL/
+#[tauri::command]
+pub async fn uninstall_voicemind_mic_driver() -> Result<String, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return Err("This feature is only available on macOS.".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let target = "/Library/Audio/Plug-Ins/HAL/VoiceMindMic.driver";
+
+        // Nothing to do if already absent.
+        if !std::path::Path::new(target).exists() {
+            return Ok("驱动未安装，无需卸载。".to_string());
+        }
+
+        // Use osascript to prompt for admin privileges (mirrors install).
+        let script = format!(
+            r#"
+do shell script "rm -rf '{target}' && killall coreaudiod" with administrator privileges
+"#,
+            target = target
+        );
+
+        let output = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .map_err(|e| format!("Failed to run osascript: {}", e))?;
+
+        if output.status.success() {
+            // Verify removal
+            if !std::path::Path::new(&target).exists() {
+                Ok("VoiceMind Mic 驱动已卸载。".to_string())
+            } else {
+                Err("卸载命令执行成功但驱动文件仍存在，请重试。".to_string())
+            }
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("User canceled") || stderr.contains("-128") {
+                Err("用户取消了卸载。".to_string())
+            } else {
+                Err(format!("卸载失败: {}", stderr))
             }
         }
     }
