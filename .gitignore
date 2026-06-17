@@ -43,3 +43,12 @@ marketing/
 
 # Skills lock file (local only)
 skills-lock.json
+
+# Playwright CLI (local debug screenshots/snapshots)
+.playwright-cli/
+
+# Local debug screenshots
+*.debug.png
+settings-fixed.png
+settings-final.png
+dark-*.png

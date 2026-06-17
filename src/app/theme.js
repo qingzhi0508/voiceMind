@@ -8,3 +8,13 @@ export function applyTheme(theme) {
   localStorage.setItem("voicemind_theme", theme);
   document.querySelectorAll("#theme-picker .seg").forEach(seg => seg.classList.toggle("active", seg.dataset.val === theme));
 }
+
+// Accent color — switches via <html data-accent="..."> (see tokens.css).
+// Kept independent from theme so accent persists across light/dark/system.
+export function applyAccent(accent) {
+  const valid = ["coral", "indigo", "violet", "amber"];
+  const value = valid.includes(accent) ? accent : "amber";
+  document.documentElement.setAttribute("data-accent", value);
+  localStorage.setItem("voicemind_accent", value);
+  document.querySelectorAll("#accent-picker .seg").forEach(seg => seg.classList.toggle("active", seg.dataset.val === value));
+}

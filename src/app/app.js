@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { banner, historyList, devicesList, activityList } from "./dom.js";
 import { invoke, listenApi } from "./tauri.js";
 import { pairedName, connLabel, summary, escHtml } from "./helpers.js";
-import { applyTheme } from "./theme.js";
+import { applyTheme, applyAccent } from "./theme.js";
 import { initSpeechAsrLayout, bindNavigation, bindSegmentedPickers, closeEngineConfig } from "./layout.js";
 import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
 import { check as checkForAppUpdate } from "@tauri-apps/plugin-updater";
@@ -17,6 +17,8 @@ if (!state.isTauri) banner.style.display = "block";
 
 try { applyTheme(localStorage.getItem("voicemind_theme") || "light"); console.log("[VM] applyTheme OK"); }
 catch(e) { console.error("[VM] applyTheme error:", e); }
+try { applyAccent(localStorage.getItem("voicemind_accent") || "amber"); console.log("[VM] applyAccent OK"); }
+catch(e) { console.error("[VM] applyAccent error:", e); }
 
 function initWindowFrame() {
   const platform = navigator.userAgentData?.platform || navigator.platform || "";
@@ -1286,6 +1288,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           await selectAsrEngine(getPreferredEngine(), { silent: true });
         }
         if (s.theme) applyTheme(s.theme);
+        if (s.accent) applyAccent(s.accent);
         // Load data directory
         try {
           const currentDataDir = await invoke("get_data_dir");
@@ -1316,6 +1319,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         hotkey: state.settings && state.settings.hotkey || "",
         bonjour: state.settings && state.settings.bonjour || { enabled: true },
         theme: localStorage.getItem("voicemind_theme") || "light",
+        accent: localStorage.getItem("voicemind_accent") || "amber",
         data_dir: state.settings && state.settings.data_dir || undefined,
         asr: {
           provider: state.settings && state.settings.asr ? state.settings.asr.provider || "" : "",

@@ -1,5 +1,5 @@
 /* ============================================================
-   Buttons — primary (amber), secondary, danger, compact
+   Buttons — primary (accent), secondary, danger, compact
    ============================================================ */
 
 .btn {
@@ -28,18 +28,18 @@
   transform: none;
 }
 
-/* Primary — amber gradient */
+/* Primary — accent gradient */
 .btn.primary {
-  color: #FFFFFF;
-  background: linear-gradient(180deg, var(--amber-400), var(--accent));
-  box-shadow: 0 2px 8px rgba(194,125,41,0.25);
+  color: var(--accent-on);
+  background: linear-gradient(180deg, var(--accent-light), var(--accent));
+  box-shadow: 0 2px 8px rgba(var(--accent-rgb),0.25);
 }
 .btn.primary:hover {
-  box-shadow: 0 4px 14px rgba(194,125,41,0.35);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb),0.35);
   filter: brightness(1.05);
 }
 
-/* Secondary — warm surface */
+/* Secondary — neutral surface */
 .btn.secondary {
   background: var(--input-bg);
   color: var(--text-primary);
@@ -51,9 +51,9 @@
 
 /* Danger — red gradient */
 .btn.danger {
-  background: linear-gradient(180deg, #DE614D, var(--accent-danger));
+  background: linear-gradient(180deg, #F87171, var(--accent-danger));
   color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(214,87,69,0.20);
+  box-shadow: 0 2px 8px rgba(var(--red-rgb),0.20);
 }
 
 /* Compact */
