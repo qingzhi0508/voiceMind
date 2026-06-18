@@ -106,6 +106,12 @@ if (-not $SkipFrontend) {
     Write-Status "步骤 2-3/5: 跳过前端构建 (使用 --SkipFrontend)"
 }
 
+# ====== 准备 SenseVoice 模型 (打包进安装包，开箱即用) ======
+Write-Status "准备 SenseVoice 模型 (ensure-sensevoice-bundle.ps1)"
+& (Join-Path $scriptDir "ensure-sensevoice-bundle.ps1")
+if ($LASTEXITCODE -ne 0) { Write-Err "SenseVoice 模型准备失败"; exit 1 }
+Write-Ok "SenseVoice 模型就绪"
+
 # ====== 步骤 4: 编译 Rust 后端 ======
 if ($Dev) {
     Write-Status "步骤 4/5: 编译 Rust 后端 (DEBUG 模式)"

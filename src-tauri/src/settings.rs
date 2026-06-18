@@ -48,6 +48,11 @@ pub struct Settings {
     pub history_retention_days: u32,
     #[serde(default)]
     pub asr_engine: String,
+    /// Windows-only: set true after the bundled SenseVoice model has been
+    /// seeded (copied) to the writable models dir on first launch. Prevents
+    /// re-seeding after a user manually deletes the model.
+    #[serde(default)]
+    pub sensevoice_seeded: bool,
     pub bonjour: BonjourSettings,
     pub asr: AsrSettings,
     #[serde(default)]
@@ -228,7 +233,8 @@ impl Default for Settings {
             theme: "system".to_string(),
             accent: "amber".to_string(),
             history_retention_days: 30,
-            asr_engine: "cloud".to_string(),
+            asr_engine: "sensevoice".to_string(),
+            sensevoice_seeded: false,
             bonjour: BonjourSettings { enabled: true },
             asr: AsrSettings {
                 provider: "".to_string(),

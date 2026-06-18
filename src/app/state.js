@@ -20,6 +20,7 @@ export const state = {
   serviceRunning: false,
   asrConfigured: false,
   localAsrAvailable: true,
+  isWindows: false,
   pendingEngine: null,
   asrConfigExpanded: false,
   qwen3BinaryAvailable: false,

@@ -1430,95 +1430,11 @@ async fn recognize_with_cloud(
 }
 
 #[cfg(windows)]
-async fn recognize_with_system_speech(audio_path: String, language: String) -> Result<String, String> {
-    let culture = if language.trim().is_empty() || language == "auto" { "zh-CN".to_string() } else { language };
-    let culture_log = culture.clone();
-    let script_path = std::env::temp_dir().join(format!("voicemind_windows_speech_{}.ps1", uuid::Uuid::new_v4()));
-    let script = r#"
-param([string]$Path, [string]$Culture)
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Speech
-
-$recognizers = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-if (-not $recognizers -or $recognizers.Count -eq 0) {
-  [Console]::Error.WriteLine("No speech recognition engines installed. Enable Windows Speech Recognition in Settings.")
-  exit 1
-}
-
-# Build ordered candidate list: requested culture first, then all installed as fallback
-$candidates = [System.Collections.ArrayList]@()
-if ($Culture) {
-  try {
-    $cultureInfo = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
-    foreach ($rec in $recognizers) {
-      if ($rec.Culture.Name -eq $cultureInfo.Name) { [void]$candidates.Add($rec) }
-    }
-  } catch {}
-}
-foreach ($rec in $recognizers) {
-  if (-not $candidates.Contains($rec)) { [void]$candidates.Add($rec) }
-}
-
-$engine = $null
-foreach ($rec in $candidates) {
-  try {
-    $eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($rec.Culture)
-    $grammar = New-Object System.Speech.Recognition.DictationGrammar
-    $eng.LoadGrammar($grammar)
-    $engine = $eng; break
-  } catch {
-    if ($null -ne $eng) { try { $eng.Dispose() } catch {} }
-  }
-}
-
-if ($null -eq $engine) {
-  [Console]::Error.WriteLine("Dictation grammar unavailable. Install a Speech Recognition language pack in Windows Settings > Time & Language > Speech.")
-  exit 1
-}
-
-try {
-  $engine.SetInputToWaveFile($Path)
-  $result = $engine.Recognize([TimeSpan]::FromSeconds(30))
-  if ($null -ne $result -and -not [string]::IsNullOrWhiteSpace($result.Text)) { Write-Output $result.Text }
-} finally {
-  if ($null -ne $engine) { $engine.Dispose() }
-}
-"#;
-    std::fs::write(&script_path, script).map_err(|e| format!("Failed to create Windows Speech script: {}", e))?;
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(45),
-        tokio::process::Command::new("powershell")
-            .arg("-NoProfile")
-            .arg("-ExecutionPolicy")
-            .arg("Bypass")
-            .arg("-File")
-            .arg(&script_path)
-            .arg("-Path")
-            .arg(&audio_path)
-            .arg("-Culture")
-            .arg(culture)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .creation_flags(0x08000000)
-            .output(),
-    )
-    .await
-    .map_err(|_| "Windows Speech Recognition timed out".to_string())?
-    .map_err(|e| format!("Windows Speech Recognition failed: {}", e))?;
-    let _ = std::fs::remove_file(&script_path);
-
-    let stdout_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr_text = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    tracing::info!(
-        "Windows Speech script: culture={}, exit={}, stdout={:?}, stderr={:?}",
-        culture_log, output.status, stdout_text, stderr_text
-    );
-
-    if !output.status.success() {
-        return Err(if stderr_text.is_empty() { "Windows Speech Recognition failed".to_string() } else { stderr_text });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+async fn recognize_with_system_speech(_audio_path: String, _language: String) -> Result<String, String> {
+    // System.Speech local engine is removed on Windows (unreliable on real
+    // audio). History re-recognition of old "local" recordings should fail
+    // with a clear message instead of running the broken dictation path.
+    Err("系统语音识别在 Windows 上已停用，请在设置中选择其他引擎后重新识别。".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -1763,26 +1679,10 @@ pub async fn set_history_retention(state: State<'_, AppState>, days: u32) -> Res
 pub async fn check_local_asr() -> Result<bool, String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        // Check if any SAPI recognizer with dictation support is installed
-        let script = r#"
-Add-Type -AssemblyName System.Speech
-$recognizers = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-if ($recognizers -and $recognizers.Count -gt 0) { Write-Output "true" } else { Write-Output "false" }
-"#;
-        let output = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
-            .creation_flags(0x08000000)
-            .output()
-            .map_err(|e| format!("PowerShell check failed: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-        tracing::info!(
-            "check_local_asr: stdout={:?}, stderr={:?}, exit_code={}",
-            stdout, stderr, exit_code
-        );
-        Ok(stdout == "true")
+        // System.Speech local engine is removed on Windows — always report
+        // unavailable so the UI hides/disables the engine card. macOS keeps
+        // its Apple Speech path (separate cfg arm below).
+        Ok(false)
     }
     #[cfg(target_os = "macos")]
     { Ok(true) }

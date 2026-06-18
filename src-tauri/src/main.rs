@@ -186,6 +186,61 @@ fn setup_logging() {
     Box::leak(Box::new(guard));
 }
 
+/// Windows-only: seed the bundled SenseVoice model from the read-only install
+/// dir into the writable models dir on first launch, so the engine works with
+/// zero download. Runs once (guarded by `sensevoice_seeded` in Settings).
+#[cfg(windows)]
+fn seed_bundled_sensevoice(
+    app: &tauri::AppHandle,
+    settings_store: &Arc<Mutex<settings::SettingsStore>>,
+) {
+    use tauri::path::BaseDirectory;
+    // settings_store is a tokio Mutex; setup() is sync, so bridge via block_on.
+    tauri::async_runtime::block_on(async move {
+        {
+            let store = settings_store.lock().await;
+            if store.get().sensevoice_seeded {
+                return;
+            }
+        }
+        let target_dir = settings::models_dir().join("sensevoice-small");
+        let files = ["model.int8.onnx", "tokens.txt"];
+        let already_present = files.iter().all(|f| target_dir.join(f).exists());
+        if !already_present {
+            let bundle_dir = match app.path().resolve("bin/sensevoice-small", BaseDirectory::Resource) {
+                Ok(p) => p,
+                Err(e) => {
+                    warn!("sensevoice seed: resolve bundle dir failed: {}", e);
+                    return;
+                }
+            };
+            if !bundle_dir.exists() {
+                warn!("sensevoice seed: bundle not present (dev build) — skipping copy");
+            } else if let Err(e) = std::fs::create_dir_all(&target_dir) {
+                warn!("sensevoice seed: create_dir_all failed: {}", e);
+                return;
+            } else {
+                for f in files {
+                    let src = bundle_dir.join(f);
+                    if src.exists() {
+                        if let Err(e) = std::fs::copy(&src, target_dir.join(f)) {
+                            warn!("sensevoice seed: copy {} failed: {}", f, e);
+                            return; // leave unseeded; retry next launch
+                        }
+                    }
+                }
+                info!("sensevoice seed: copied bundled model to {:?}", target_dir);
+            }
+        }
+        // Mark seeded (present, copied, or bundle-absent in dev) so we don't retry.
+        let mut store = settings_store.lock().await;
+        let mut cfg = store.get();
+        cfg.sensevoice_seeded = true;
+        let _ = store.update(cfg);
+        let _ = store.save();
+    });
+}
+
 fn main() {
     setup_logging();
 
@@ -258,6 +313,12 @@ fn main() {
             let history_store = app.state::<AppState>().history_store.clone();
             let asr_provider = app.state::<AppState>().asr_provider.clone();
             let settings_store = app.state::<AppState>().settings_store.clone();
+
+            // Windows: seed the bundled SenseVoice model into the writable models
+            // dir on first launch (zero-download out-of-box engine). No-op after.
+            #[cfg(windows)]
+            seed_bundled_sensevoice(app.handle(), &settings_store);
+
             let onnx_engine = app.state::<AppState>().qwen3_onnx_engine.clone();
             let onnx_loading = app.state::<AppState>().onnx_loading.clone();
             let sensevoice_engine = app.state::<AppState>().sensevoice_engine.clone();

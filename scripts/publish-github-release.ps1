@@ -166,6 +166,8 @@ if (-not $SkipBuild) {
   Invoke-Step "Building Windows release bundles" {
     Push-Location $windowsRoot
     try {
+      # Ensure the bundled SenseVoice model is present before packaging.
+      & ".\scripts\ensure-sensevoice-bundle.ps1"
       npm run build
       if ($Target -and $Target -ne "all") {
         npx tauri build --target $Target

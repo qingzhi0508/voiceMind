@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-accent="amber">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -200,14 +200,14 @@
             <div class="head"><div><h2>&#x8bed;&#x97f3;</h2><p>&#x8bed;&#x97f3;&#x8bc6;&#x522b;&#x5f15;&#x64ce;&#x9009;&#x62e9;&#x4e0e; ASR &#x914d;&#x7f6e;</p></div></div>
             <div class="card">
               <div class="engine-list">
-                <div class="engine-row selected" data-engine="local">
+                <div class="engine-row selected" data-engine="sensevoice">
                   <div class="engine-radio"></div>
                   <div class="engine-info">
-                    <div class="engine-name">&#x7cfb;&#x7edf;&#x8bed;&#x97f3;&#x8bc6;&#x522b;</div>
-                    <div class="engine-langs">&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x65e0;&#x9700;&#x7f51;&#x7edc; &#xb7; &#x7cfb;&#x7edf;&#x5185;&#x7f6e;</div>
+                    <div class="engine-name">SenseVoice (&#x672c;&#x5730; AI)</div>
+                    <div class="engine-langs">&#x591a;&#x8bed;&#x79cd;&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x9ed8;&#x8ba4;&#x5f15;&#x64ce;</div>
                   </div>
-                  <span class="engine-status" id="engine-status-local">&#x68c0;&#x6d4b;&#x4e2d;</span>
-                  <svg class="engine-chevron placeholder" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <button class="engine-status" id="engine-status-sensevoice" type="button">&#x914d;&#x7f6e;</button>
+                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
                 <div class="engine-row" data-engine="third_party">
                   <div class="engine-radio"></div>
@@ -227,15 +227,6 @@
                   <button class="engine-status available" id="engine-status-cloud" type="button">&#x914d;&#x7f6e;</button>
                   <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
-                <div class="engine-row" data-engine="sensevoice">
-                  <div class="engine-radio"></div>
-                  <div class="engine-info">
-                    <div class="engine-name">SenseVoice (&#x672c;&#x5730; AI)</div>
-                    <div class="engine-langs">&#x591a;&#x8bed;&#x79cd;&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x7ea6; 240 MB</div>
-                  </div>
-                  <button class="engine-status" id="engine-status-sensevoice" type="button">&#x914d;&#x7f6e;</button>
-                  <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </div>
                 <div class="engine-row" data-engine="qwen3_local">
                   <div class="engine-radio"></div>
                   <div class="engine-info">
@@ -244,6 +235,15 @@
                   </div>
                   <button class="engine-status" id="engine-status-qwen3" type="button">&#x914d;&#x7f6e;</button>
                   <svg class="engine-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="engine-row" data-engine="local">
+                  <div class="engine-radio"></div>
+                  <div class="engine-info">
+                    <div class="engine-name">&#x7cfb;&#x7edf;&#x8bed;&#x97f3;&#x8bc6;&#x522b;</div>
+                    <div class="engine-langs">&#x79bb;&#x7ebf;&#x8bc6;&#x522b; &#xb7; &#x65e0;&#x9700;&#x7f51;&#x7edc; &#xb7; &#x7cfb;&#x7edf;&#x5185;&#x7f6e;</div>
+                  </div>
+                  <span class="engine-status" id="engine-status-local">&#x68c0;&#x6d4b;&#x4e2d;</span>
+                  <svg class="engine-chevron placeholder" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
               </div>
               <div id="speech-engine-hint" class="engine-hint">&#x70b9;&#x51fb;&#x5f15;&#x64ce;&#x67e5;&#x770b;&#x53ef;&#x7528;&#x72b6;&#x6001;&#x548c;&#x914d;&#x7f6e;&#x5165;&#x53e3;&#x3002;</div>
@@ -645,7 +645,7 @@
           <h3>语音识别引擎</h3>
           <p>选择适合您的语音识别引擎：</p>
           <div class="engine-options">
-            <div class="engine-option">
+            <div class="engine-option" data-engine="local">
               <div class="engine-radio"></div>
               <div class="engine-info">
                 <div class="engine-name">系统语音识别</div>

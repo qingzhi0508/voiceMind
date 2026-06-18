@@ -23,6 +23,7 @@ catch(e) { console.error("[VM] applyAccent error:", e); }
 function initWindowFrame() {
   const platform = navigator.userAgentData?.platform || navigator.platform || "";
   const isWindows = /Win/i.test(platform);
+  state.isWindows = isWindows;
   document.body.classList.toggle("platform-windows", isWindows);
 
   if (!isWindows || !state.isTauri) return;
@@ -430,7 +431,7 @@ function setAsrAuthMode(mode) {
 
 function isEngineSelectable(engine) {
   if (engine === "cloud") return state.asrConfigured;
-  if (engine === "local") return true;
+  if (engine === "local") return !state.isWindows;
   if (engine === "qwen3_local") return state.qwen3BinaryAvailable &&
     (state.qwen3Models["0.6b"].downloaded || state.qwen3Models["1.7b"].downloaded);
   if (engine === "third_party") return state.thirdPartyConfigured || Boolean(state.settings?.third_party_asr?.shortcut);
@@ -454,13 +455,13 @@ function getPreferredEngine() {
     if (isEngineSelectable("sensevoice")) return "sensevoice";
     if (!state.sensevoiceStatusLoaded) return "sensevoice";
   }
-  if (saved === "local" && state.localAsrAvailable !== false) return "local";
-  if (state.localAsrAvailable !== false) return "local";
+  if (saved === "local" && state.localAsrAvailable !== false && !state.isWindows) return "local";
+  if (state.localAsrAvailable !== false && !state.isWindows) return "local";
   if (isEngineSelectable("qwen3_local")) return "qwen3_local";
   if (isEngineSelectable("sensevoice")) return "sensevoice";
   if (state.asrConfigured) return "cloud";
   if (isEngineSelectable("third_party")) return "third_party";
-  return "local";
+  return state.isWindows ? "cloud" : "local";
 }
 
 function setAsrConfigExpanded(expanded) {
@@ -681,7 +682,7 @@ function updateEngineHint(message) {
 }
 
 function updateSpeechEngineActions() {
-  const focusEngine = state.pendingEngine || (state.settings && state.settings.asr_engine) || "local";
+  const focusEngine = state.pendingEngine || (state.settings && state.settings.asr_engine) || (state.isWindows ? "cloud" : "local");
   let hintText = t("speech.hint");
 
   if (focusEngine === "cloud") {
@@ -1271,14 +1272,19 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         const cloudEl = document.getElementById("engine-status-cloud");
         if (state.asrConfigured) { cloudEl.textContent = t("speech.configured"); cloudEl.className = "engine-status available"; }
         else { cloudEl.textContent = t("speech.notConfigured"); cloudEl.className = "engine-status warning"; }
-        try {
-          const localOk = await invoke("check_local_asr");
-          state.localAsrAvailable = Boolean(localOk);
-          const localEl = document.getElementById("engine-status-local");
-          if (localOk) { localEl.textContent = t("speech.available"); localEl.className = "engine-status available"; }
-          else { localEl.textContent = t("speech.unavailable"); localEl.className = "engine-status error"; }
-        } catch(e) {}
-        state.pendingEngine = s.asr_engine || "local";
+        if (state.isWindows) {
+          // Local (System.Speech) engine removed on Windows — card is hidden via CSS.
+          state.localAsrAvailable = false;
+        } else {
+          try {
+            const localOk = await invoke("check_local_asr");
+            state.localAsrAvailable = Boolean(localOk);
+            const localEl = document.getElementById("engine-status-local");
+            if (localOk) { localEl.textContent = t("speech.available"); localEl.className = "engine-status available"; }
+            else { localEl.textContent = t("speech.unavailable"); localEl.className = "engine-status error"; }
+          } catch(e) {}
+        }
+        state.pendingEngine = s.asr_engine || (state.isWindows ? "cloud" : "local");
         renderEngineSelection();
         // Load third-party ASR settings
         await loadThirdPartySettings();

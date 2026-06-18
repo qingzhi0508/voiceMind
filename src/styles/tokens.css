@@ -24,15 +24,17 @@
   --blue-500:  #3B82F6;   /* info */
   --blue-rgb:  59, 130, 246;
 
-  /* --- Accent system (default = coral) ---
+  /* --- Accent system (default = amber) ---
      Switched wholesale via [data-accent="..."] blocks below.
      Each accent defines: --accent, --accent-hover, --accent-light,
-     --accent-rgb (for rgba() glows), and --accent-soft. */
-  --accent:        #E11D48;
-  --accent-hover:  #BE123C;
-  --accent-light:  #FB7185;
-  --accent-rgb:    225, 29, 72;
-  --accent-soft:   rgba(var(--accent-rgb), 0.12);
+     --accent-rgb (for rgba() glows), and --accent-soft.
+     The root values mirror amber so first paint is correct
+     even before the data-accent attribute is applied. */
+  --accent:        #F59E0B;
+  --accent-hover:  #D97706;
+  --accent-light:  #FBBF24;
+  --accent-rgb:    245, 158, 11;
+  --accent-soft:   rgba(var(--accent-rgb), 0.14);
 
   --accent-success: var(--green-500);
   --accent-danger:  var(--red-500);

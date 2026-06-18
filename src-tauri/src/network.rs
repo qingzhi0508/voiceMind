@@ -4,8 +4,6 @@ use crate::pairing::PairingManager;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -3219,70 +3217,13 @@ fn write_wav_file(
 }
 
 #[cfg(windows)]
-fn recognize_with_sapi(wav_path: &std::path::Path) -> Result<String, String> {
-    let path_str = wav_path.to_string_lossy().to_string();
-    let script = format!(
-        r#"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Speech
-$ErrorActionPreference = 'Stop'
-$recognizers = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-if (-not $recognizers -or $recognizers.Count -eq 0) {{ [Console]::Error.WriteLine("No speech recognition engines installed"); exit 1 }}
-$engine = $null
-foreach ($rec in $recognizers) {{
-  try {{
-    $eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($rec.Culture)
-    $grammar = New-Object System.Speech.Recognition.DictationGrammar
-    $eng.LoadGrammar($grammar)
-    $engine = $eng; break
-  }} catch {{
-    if ($null -ne $eng) {{ try {{ $eng.Dispose() }} catch {{}} }}
-  }}
-}}
-if ($null -eq $engine) {{ [Console]::Error.WriteLine("Dictation grammar unavailable"); exit 1 }}
-try {{
-  $engine.SetInputToWaveFile("{}")
-  $result = $engine.Recognize([System.TimeSpan]::FromSeconds(15))
-  if ($result -and $result.Text) {{ Write-Output $result.Text }} else {{ Write-Output "" }}
-}} finally {{
-  if ($null -ne $engine) {{ $engine.Dispose() }}
-}}
-"#,
-        path_str.replace("\\", "\\\\").replace("\"", "\\\"")
-    );
-    let output = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
-        .output()
-        .map_err(|e| format!("PowerShell execution failed: {}", e))?;
-
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() {
-        info!("SAPI recognition failed, stderr: {:?}", stderr);
-        return Err(if stderr.is_empty() {
-            "Windows Speech Recognition failed".to_string()
-        } else {
-            stderr
-        });
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    info!(
-        "SAPI recognition output: {:?}, stderr: {:?}",
-        text, stderr
-    );
-    if text.is_empty() {
-        return Err("No recognition result".to_string());
-    }
-    Ok(text)
+fn recognize_with_sapi(_wav_path: &std::path::Path) -> Result<String, String> {
+    // System.Speech desktop dictation is unreliable on modern Windows — it
+    // returns null for real microphone audio (verified: works on clean TTS,
+    // fails on real OPUS-decoded speech regardless of level/format). The local
+    // engine is removed on Windows; users select a working engine (SenseVoice,
+    // cloud, Qwen3). macOS keeps its Apple Speech path (separate cfg variant).
+    Err("系统语音识别在 Windows 上已停用，请在设置中选择其他引擎。".to_string())
 }
 
 /// Recognize a single audio segment from VAD using qwen_asr.exe.

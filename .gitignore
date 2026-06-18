@@ -15,6 +15,12 @@ debug.log
 # Runtime artifact dirs (e.g. legacy model/binary downloads written next to exe or in CWD)
 com.voicemind.voiceinput/
 
+# Bundled SenseVoice model (228MB, fetched at build time by scripts/ensure-sensevoice-bundle.ps1).
+# Keep the folder (.gitkeep) committed so the tauri resource glob always matches
+# at least one file; only the big model files are ignored.
+**/src-tauri/bin/sensevoice-small/model.int8.onnx
+**/src-tauri/bin/sensevoice-small/tokens.txt
+
 # Claude Code
 **/.claude/
 

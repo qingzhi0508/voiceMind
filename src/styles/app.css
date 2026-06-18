@@ -20,3 +20,7 @@
 @import './pages/data.css';
 @import './pages/about.css';
 @import './onboarding.css';
+
+/* Hide the legacy "local" (System.Speech) engine on Windows.
+   It is unreliable on real audio and has been removed there. */
+body.platform-windows [data-engine='local'] { display: none; }

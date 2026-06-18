@@ -1,0 +1,4 @@
+# Placeholder so tauri's "bin/sensevoice-small/**/*" resource glob always matches
+# (tauri-build errors if a resource glob matches nothing).
+# The actual model.int8.onnx (~228MB) + tokens.txt are fetched at release-build
+# time by scripts/ensure-sensevoice-bundle.ps1 and are gitignored.
