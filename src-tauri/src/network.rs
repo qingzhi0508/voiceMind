@@ -140,6 +140,30 @@ pub fn get_virtual_mic_info() -> (bool, String) {
     (false, String::new())
 }
 
+/// 连接建立时预热虚拟麦克风（仅 third_party 引擎）。audioStart 到达时即可跳过启动。
+async fn prewarm_virtual_mic_if_third_party(
+    settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
+) {
+    let is_third_party = {
+        let settings = settings_store.lock().await;
+        settings.get().asr_engine == "third_party"
+    };
+    if !is_third_party {
+        return;
+    }
+    let (vmic_active, _) = get_virtual_mic_info();
+    if vmic_active {
+        return;
+    }
+    match crate::virtual_mic::VirtualMicHandle::start("CABLE") {
+        Ok(queue) => {
+            set_global_virtual_mic(queue);
+            info!("Virtual mic pre-warmed on connection (third_party)");
+        }
+        Err(e) => warn!("Failed to pre-warm virtual mic on connection: {}", e),
+    }
+}
+
 fn prepare_third_party_default_input_guard() -> Result<Option<ThirdPartyDefaultInputGuard>, String> {
     #[cfg(target_os = "macos")]
     {
@@ -824,6 +848,10 @@ impl ConnectionManager {
                 audio_channels: 1,
             },
         );
+        drop(conns); // 先释放 connections 写锁，预热只锁 settings
+        if let Some(ss) = self.settings_store.as_ref() {
+            prewarm_virtual_mic_if_third_party(ss).await;
+        }
         Ok(())
     }
 
