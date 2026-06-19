@@ -296,6 +296,30 @@ impl ShmConsumer {
         unsafe { (*header).active.load(Ordering::Acquire) == 1 }
     }
 
+    /// Peek at available (unread) samples in the ring WITHOUT consuming them.
+    /// For diagnostics: detect stale audio left over from a previous session.
+    pub fn peek_available(&self) -> u64 {
+        let header = self.ptr as *const ShmHeader;
+        let write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) };
+        let read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) };
+        write_pos.saturating_sub(read_pos)
+    }
+
+    /// Discard all unread samples (advance read_pos to write_pos).
+    /// Called at session boundaries so the driver doesn't deliver the previous
+    /// session's stale audio (which can pile up to ~1s when the driver falls
+    /// behind burst delivery) into the next capture.
+    pub fn drain(&self) -> u64 {
+        let header = self.ptr as *mut ShmHeader;
+        let write_pos = unsafe { (*header).write_pos.load(Ordering::Acquire) };
+        let read_pos = unsafe { (*header).read_pos.load(Ordering::Acquire) };
+        let drained = write_pos.saturating_sub(read_pos);
+        unsafe {
+            (*header).read_pos.store(write_pos, Ordering::Release);
+        }
+        drained
+    }
+
     /// Get the configured sample rate.
     #[allow(dead_code)]
     pub fn sample_rate(&self) -> u32 {

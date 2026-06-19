@@ -2410,6 +2410,24 @@ async fn handle_audio_start(
                 queue.clear();
             }
         }
+
+        // ALSO drain the cross-process SHM ring (the driver reads from this, not
+        // the PcmQueue). When the driver falls behind burst delivery, the prior
+        // session's audio piles up here (observed up to ~1.2s) and gets delivered
+        // into the next capture — causing cross-session contamination AND clipping
+        // the new session's tail (driver never catches up). Draining resets the
+        // driver to the new session's start.
+        if let Ok(consumer) = crate::shm_ring::ShmConsumer::open() {
+            let drained = consumer.drain();
+            if drained > 0 {
+                info!(
+                    "[VMIC] audioStart session={}: drained {} stale samples (~{} ms) from SHM ring",
+                    payload.session_id,
+                    drained,
+                    drained / 48
+                );
+            }
+        }
     }
 
     Ok(())
