@@ -1819,6 +1819,24 @@ async fn handle_audio_start(
         conns.get(conn_id).and_then(|conn| conn.device_name.clone())
     };
 
+    // 立即反馈 listening-started：不挡在引擎 setup 之后（setup 仍同步进行以保证
+    // audioData 到达时引擎就绪，但前端/悬浮窗现在即时响应）。
+    {
+        let asr_engine_preview = {
+            let settings = settings_store.lock().await;
+            settings.get().asr_engine.clone()
+        };
+        let emitter = event_emitter.lock().await;
+        if asr_engine_preview == "third_party" {
+            emitter.emit_listening_started_without_overlay(
+                payload.session_id.clone(),
+                device_name.clone(),
+            );
+        } else {
+            emitter.emit_listening_started(payload.session_id.clone(), device_name.clone());
+        }
+    }
+
     let asr_engine = {
         let settings = settings_store.lock().await;
         let engine = settings.get().asr_engine.clone();
@@ -2364,14 +2382,6 @@ async fn handle_audio_start(
                 queue.clear();
             }
         }
-    }
-
-    // Emit listening-started event to frontend
-    let emitter = event_emitter.lock().await;
-    if asr_engine == "third_party" {
-        emitter.emit_listening_started_without_overlay(payload.session_id, device_name);
-    } else {
-        emitter.emit_listening_started(payload.session_id, device_name);
     }
 
     Ok(())
