@@ -26,6 +26,40 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+/// Returns true if `s` looks like a raw device identifier (MAC address,
+/// UUID, or long hex string) rather than a human-friendly name. Used to
+/// avoid surfacing e.g. "6b:87:ad:61:b7:bd" as the device name shown to the
+/// user when the real name hasn't arrived via pairConfirm yet.
+fn looks_like_device_id(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    // UUID (8-4-4-4-12 hex with dashes).
+    if Uuid::parse_str(trimmed).is_ok() {
+        return true;
+    }
+    // MAC address: aa:bb:cc:dd:ee:ff  (6 groups of 2 hex separated by : or -).
+    let lower = trimmed.to_lowercase();
+    let groups: Vec<&str> = lower.split(|c| c == ':' || c == '-').collect();
+    if groups.len() == 6
+        && groups.iter().all(|g| g.len() == 2 && g.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return true;
+    }
+    // Long hex-only blob (>= 16 chars, no separators) — e.g. an advertising id.
+    trimmed.len() >= 16 && trimmed.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Coerce a possibly-identifier string into a friendly name. If `name` is
+/// None or looks like a device id, return `fallback` (typically "iPhone").
+fn friendly_name_or(name: Option<&str>, fallback: &str) -> String {
+    match name {
+        Some(n) if !looks_like_device_id(n) => n.to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
 /// BLE connection state.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -407,16 +441,21 @@ impl BleManager {
                             );
                             if subscribed {
                                 connected_client = Some(request.client.clone());
-                                // Try to resolve a friendly device name from pairing records
+                                // Try to resolve a friendly device name from pairing records.
+                                // Avoid surfacing a raw MAC/UUID (request.client) — fall back to
+                                // "iPhone" until pairConfirm delivers the real name.
                                 let mut friendly_name = paired_device_name.clone()
                                     .unwrap_or_else(|| request.client.clone());
-                                if friendly_name == request.client {
+                                if looks_like_device_id(&friendly_name) {
                                     if let Some(ref pm) = pairing_manager {
                                         if let Ok(mgr) = pm.try_lock() {
                                             if let Some(name) = mgr.get_device_name(&request.client) {
                                                 friendly_name = name;
                                             }
                                         }
+                                    }
+                                    if looks_like_device_id(&friendly_name) {
+                                        friendly_name = "iPhone".to_string();
                                     }
                                 }
                                 Self::update_ble_state(

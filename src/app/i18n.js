@@ -35,6 +35,7 @@ const messages = {
     "home.localNetwork": "本地网络",
     "home.serviceInfoPending": "服务信息待加载",
     "home.none": "暂无",
+    "home.iphoneFallback": "iPhone",
     "home.loading": "待加载",
     "common.refresh": "刷新",
 
@@ -272,6 +273,7 @@ const messages = {
     "status.sendingVoice": "正在发送语音",
     "status.connectedSuffix": "已连接",
     "status.ble": "蓝牙",
+    "status.pairedOfflineDetail": "{device}（已配对 · 离线）",
     "status.summaryDeviceListening": "{device} 已完成配对，当前正在传输语音。",
     "status.summaryDeviceReady": "{device} 已完成配对，当前处于可用连接状态。",
     "status.summaryPairedOffline": "{device} 已完成配对，当前未连接。",
@@ -317,6 +319,7 @@ const messages = {
     "home.localNetwork": "Local Network",
     "home.serviceInfoPending": "Service info pending",
     "home.none": "None",
+    "home.iphoneFallback": "iPhone",
     "home.loading": "Loading",
     "common.refresh": "Refresh",
 
@@ -554,6 +557,7 @@ const messages = {
     "status.sendingVoice": "sending voice",
     "status.connectedSuffix": "connected",
     "status.ble": "Bluetooth",
+    "status.pairedOfflineDetail": "{device} (paired · offline)",
     "status.summaryDeviceListening": "{device} is paired and currently streaming voice.",
     "status.summaryDeviceReady": "{device} is paired and connected.",
     "status.summaryPairedOffline": "{device} is paired but currently offline.",

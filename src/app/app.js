@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { banner, historyList, devicesList, activityList } from "./dom.js";
 import { invoke, listenApi } from "./tauri.js";
-import { pairedName, connLabel, summary, escHtml } from "./helpers.js";
+import { pairedName, connLabel, summary, escHtml, friendlyDevice } from "./helpers.js";
 import { applyTheme, applyAccent } from "./theme.js";
 import { initSpeechAsrLayout, bindNavigation, bindSegmentedPickers, closeEngineConfig } from "./layout.js";
 import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
@@ -827,9 +827,10 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       else if (state.connected) dot.classList.add("connected");
       document.getElementById("side-title").textContent = connLabel();
       const transportTag = state.transport === "ble" ? ` · ${t("status.ble")}` : "";
-      document.getElementById("side-detail").textContent = state.deviceName
-        ? `${state.deviceName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
-        : t("status.waitingIPhone");
+      const displayName = friendlyDevice(state.deviceName);
+      document.getElementById("side-detail").textContent = displayName
+        ? `${displayName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
+        : (pairedName() ? t("status.pairedOfflineDetail", { device: pairedName() }) : t("status.waitingIPhone"));
 
       const connBadge = document.getElementById("home-badge-conn");
       if (connBadge) {
