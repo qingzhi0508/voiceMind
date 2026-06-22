@@ -1495,6 +1495,85 @@ pub struct HistoryAudioRecognitionResult {
     pub bytes: usize,
 }
 
+/// Returns true if the Volcengine cloud ASR settings are fully configured.
+/// Mirrors the frontend `isCloudConfigured` check (src/app/app.js:408):
+/// needs `resource_id` plus either the new API key or the legacy app_id +
+/// access_key pair.
+fn cloud_asr_configured(settings: &crate::settings::Settings) -> bool {
+    let asr = &settings.asr;
+    if asr.resource_id.is_empty() {
+        return false;
+    }
+    if asr.auth_mode == "new" {
+        !asr.api_key.is_empty()
+    } else {
+        !asr.app_id.is_empty() && !asr.access_key.is_empty()
+    }
+}
+
+/// Pick the first usable engine for history re-recognition, in priority order:
+/// sensevoice → qwen3_onnx → qwen3_local → cloud. Used as a fallback when the
+/// saved engine is unavailable (e.g. "local" on Windows, which is disabled).
+fn resolve_history_engine(
+    state: &AppState,
+    settings: &crate::settings::Settings,
+) -> Option<String> {
+    // 1. SenseVoice: engine already loaded, or model downloaded (loadable now).
+    if state.sensevoice_engine.lock().unwrap().is_some()
+        || crate::sensevoice::model::is_model_downloaded()
+    {
+        return Some("sensevoice".to_string());
+    }
+    // 2. Qwen3-ASR ONNX engine already loaded.
+    if state.qwen3_onnx_engine.lock().unwrap().is_some() {
+        return Some("qwen3_onnx".to_string());
+    }
+    // 3. Qwen3-ASR local sidecar model downloaded.
+    let model_size = &settings.qwen3_asr.model_size;
+    if crate::qwen_asr::is_model_downloaded_for_size(model_size) {
+        return Some("qwen3_local".to_string());
+    }
+    // 4. Cloud ASR fully configured AND provider initialized at runtime.
+    //    recognize_with_cloud pulls a live session from state.asr_provider;
+    //    if it was never initialized (no key saved at boot) the call fails.
+    if cloud_asr_configured(settings)
+        && state.asr_provider.try_lock().map_or(false, |g| g.is_some())
+    {
+        return Some("cloud".to_string());
+    }
+    None
+}
+
+/// Ensure the SenseVoice engine is loaded. If the model is downloaded but the
+/// engine was never instantiated (e.g. user normally uses a different engine),
+/// load it on demand. Shared by the `load_sensevoice_engine` command and the
+/// history re-recognition path so saved audio can be transcribed even when the
+/// user's active engine is something else (third_party / local-disabled).
+async fn ensure_sensevoice_loaded(
+    engine_arc: Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+) -> Result<(), String> {
+    {
+        let guard = engine_arc.lock().unwrap();
+        if guard.is_some() {
+            return Ok(());
+        }
+    }
+    if !crate::sensevoice::model::is_model_downloaded() {
+        return Err("SenseVoice model not downloaded".to_string());
+    }
+    let model_dir = crate::sensevoice::model::get_model_dir();
+    let engine = tokio::task::spawn_blocking(move || {
+        crate::sensevoice::SenseVoiceEngine::new(&model_dir)
+    })
+    .await
+    .map_err(|e| format!("Task error: {}", e))?
+    .map_err(|e| format!("SenseVoice engine init failed: {}", e))?;
+    let mut guard = engine_arc.lock().unwrap();
+    *guard = Some(engine);
+    tracing::info!("SenseVoice engine loaded on demand for history re-recognition");
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> Result<HistoryAudioRecognitionResult, String> {
     let (audio_path, engine, settings) = {
@@ -1508,7 +1587,36 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
     };
 
     let wav = read_history_wav_info(&audio_path)?;
-    let text = match engine.as_str() {
+    // Engines that can transcribe a saved audio file directly. Engines outside
+    // this set ("third_party" designed for live capture, "", unknown values)
+    // cannot re-recognize history audio — fall back to the first available
+    // file-capable engine instead of erroring. "local" is kept file-capable on
+    // macOS (Apple Speech) but excluded on Windows (disabled there).
+    let mut file_capable = vec!["cloud", "qwen3_local", "qwen3_onnx", "sensevoice"];
+    if !cfg!(windows) {
+        file_capable.push("local");
+    }
+    let needs_fallback = !file_capable.contains(&engine.as_str());
+    let resolved = if needs_fallback {
+        match resolve_history_engine(&state, &settings) {
+            Some(fallback) => {
+                tracing::info!(
+                    "History re-recognition: saved engine '{}' can't transcribe files, falling back to '{}'",
+                    engine,
+                    fallback
+                );
+                fallback
+            }
+            None => {
+                return Err(
+                    "当前没有可用的识别引擎，请先在设置中下载模型或配置火山引擎 ASR。".to_string(),
+                )
+            }
+        }
+    } else {
+        engine.clone()
+    };
+    let text = match resolved.as_str() {
         "cloud" => {
             let audio_data = std::fs::read(&audio_path)
                 .map_err(|e| format!("Failed to read audio: {}", e))?;
@@ -1544,6 +1652,9 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             onnx_engine.transcribe(&samples, wav_info.sample_rate)?
         }
         "sensevoice" => {
+            // Load the engine on demand if the model exists but the engine was
+            // never instantiated (user's active engine may be something else).
+            ensure_sensevoice_loaded(state.sensevoice_engine.clone()).await?;
             let audio_data = std::fs::read(&audio_path)
                 .map_err(|e| format!("Failed to read audio: {}", e))?;
             let pcm_start = find_pcm_start(&audio_data)?;
@@ -1551,7 +1662,7 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let wav_info = parse_wav_header(&audio_data)?;
             let engine_guard = state.sensevoice_engine.lock().unwrap();
             let sv_engine = engine_guard.as_ref()
-                .ok_or_else(|| "SenseVoice engine not loaded. Please load it first.".to_string())?;
+                .ok_or_else(|| "SenseVoice engine failed to load".to_string())?;
             let samples = pcm_i16_to_f32(pcm_data);
             sv_engine.transcribe(&samples, wav_info.sample_rate)?
         }
