@@ -1293,8 +1293,37 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         // Only auto-select if no engine saved or saved engine is definitely
         // unavailable (not just not loaded yet) — otherwise the saved selection
         // is silently reverted on every restart while status is still loading.
-        if (!s.asr_engine || (!isEngineSelectable(s.asr_engine) && s.asr_engine !== "qwen3_local" && s.asr_engine !== "sensevoice")) {
-          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        const savedEngineAtBoot = s.asr_engine;
+        const isAsyncLoadingEngine =
+          (savedEngineAtBoot === "qwen3_local" && !state.qwen3StatusLoaded) ||
+          (savedEngineAtBoot === "sensevoice" && !state.sensevoiceStatusLoaded);
+        const savedEngineDefinitelyUnavailable =
+          !savedEngineAtBoot ||
+          (savedEngineAtBoot === "local" && state.isWindows) ||
+          (!isEngineSelectable(savedEngineAtBoot) &&
+            !isAsyncLoadingEngine &&
+            savedEngineAtBoot !== "qwen3_local" &&
+            savedEngineAtBoot !== "sensevoice");
+        if (savedEngineDefinitelyUnavailable) {
+          const switched = await selectAsrEngine(getPreferredEngine(), { silent: true });
+          // selectAsrEngine refuses to persist a non-selectable engine. On
+          // Windows the saved "local" engine is permanently disabled, so if no
+          // engine is selectable yet (models still loading / cloud not
+          // configured) we still must correct the persisted value — otherwise
+          // history re-recognition on the backend keeps reading the dead
+          // "local" selection. Fall back to the platform default (sensevoice).
+          if (!switched && savedEngineAtBoot === "local" && state.isWindows) {
+            const corrected = "sensevoice";
+            try {
+              await invoke("save_settings", { settings: { ...state.settings, asr_engine: corrected } });
+              if (state.settings) state.settings.asr_engine = corrected;
+              state.pendingEngine = corrected;
+              renderEngineSelection();
+              console.info("Corrected dead 'local' engine to 'sensevoice' on Windows");
+            } catch (e) {
+              console.warn("Failed to correct dead local engine:", e);
+            }
+          }
         }
         if (s.theme) applyTheme(s.theme);
         if (s.accent) applyAccent(s.accent);

@@ -47,6 +47,13 @@ pub fn get_model_dir(size: &str) -> PathBuf {
     get_models_dir().join(format!("qwen3-asr-{}", size))
 }
 
+/// Public wrapper so other modules (e.g. history re-recognition fallback) can
+/// check whether the qwen3-asr sidecar model files for a given size are
+/// already on disk.
+pub fn is_model_downloaded_for_size(size: &str) -> bool {
+    is_model_downloaded(&get_model_dir(size), size)
+}
+
 /// Find the qwen_asr.exe binary
 pub fn get_binary_path() -> Option<PathBuf> {
     // 1. Check next to the running executable
