@@ -2417,15 +2417,18 @@ async fn handle_audio_start(
         // into the next capture — causing cross-session contamination AND clipping
         // the new session's tail (driver never catches up). Draining resets the
         // driver to the new session's start.
-        if let Ok(consumer) = crate::shm_ring::ShmConsumer::open() {
-            let drained = consumer.drain();
-            if drained > 0 {
-                info!(
-                    "[VMIC] audioStart session={}: drained {} stale samples (~{} ms) from SHM ring",
-                    payload.session_id,
-                    drained,
-                    drained / 48
-                );
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(consumer) = crate::shm_ring::ShmConsumer::open() {
+                let drained = consumer.drain();
+                if drained > 0 {
+                    info!(
+                        "[VMIC] audioStart session={}: drained {} stale samples (~{} ms) from SHM ring",
+                        payload.session_id,
+                        drained,
+                        drained / 48
+                    );
+                }
             }
         }
     }

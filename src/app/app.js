@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { banner, historyList, devicesList, activityList } from "./dom.js";
 import { invoke, listenApi } from "./tauri.js";
-import { pairedName, connLabel, summary, escHtml } from "./helpers.js";
+import { pairedName, connLabel, summary, escHtml, friendlyDevice } from "./helpers.js";
 import { applyTheme, applyAccent } from "./theme.js";
 import { initSpeechAsrLayout, bindNavigation, bindSegmentedPickers, closeEngineConfig } from "./layout.js";
 import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
@@ -72,7 +72,7 @@ catch(e) { console.error("[VM] applyI18n error:", e); }
 try {
   bindNavigation({
     onRecordsPage: () => refreshHistory(),
-    onPermissionsPage: () => checkAccessibilityPermission(),
+    onPermissionsPage: () => { checkAccessibilityPermission(); checkThirdPartyDriverStatus(); },
   });
   console.log("[VM] bindNavigation OK");
 } catch(e) { console.error("[VM] bindNavigation error:", e); }
@@ -92,6 +92,8 @@ bindSegmentedPickers({
     renderEngineSelection();
     renderPermissionStatus(state.accessibilityStatus || "checking");
     renderQwen3ModelCards();
+    renderThirdPartyDriverStatus();
+    if (typeof renderSensevoiceCard === "function") renderSensevoiceCard();
     renderUpdateResult(state.updateInfo ? "available" : "idle");
   },
 });
@@ -490,6 +492,8 @@ function isThirdPartyDriverMac(status = state.thirdPartyDriverStatus) {
 }
 
 function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
+  // Keep the compact in-panel banner in sync (shown only when driver missing).
+  updateThirdPartyDriverBanner();
   const card = document.getElementById("tp-driver-status");
   const icon = document.getElementById("tp-driver-icon");
   const title = document.getElementById("tp-driver-title");
@@ -502,7 +506,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (!card || !icon || !title || !desc) return;
   desc.style.display = "";
 
-  const driverName = (status && status.required_driver) || "虚拟音频驱动";
+  const driverName = (status && status.required_driver) || t("speech.tpDriverDefaultName");
   const isMac = isThirdPartyDriverMac(status);
 
   card.classList.remove("checking", "installed", "missing", "unsupported");
@@ -511,10 +515,10 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (state.thirdPartyDriverChecking || !status) {
     card.classList.add("checking");
     icon.textContent = "...";
-    title.textContent = "正在检查虚拟音频驱动";
+    title.textContent = t("speech.tpDriverCheckingTitle");
     desc.textContent = isMac
-      ? "macOS 需要安装 VoiceMind Mic 驱动后，第三方识别软件才能接收 VoiceMind 音频。"
-      : "Windows 需要安装 VB-Audio Virtual Cable 后，第三方识别软件才能接收 VoiceMind 音频。";
+      ? t("speech.tpDriverMacCheckingDesc")
+      : t("speech.tpDriverWinCheckingDesc");
     if (officialBtn) officialBtn.hidden = isMac;
     if (installBtn) installBtn.style.display = "none";
     if (recheckBtn) recheckBtn.disabled = state.thirdPartyDriverChecking;
@@ -527,15 +531,15 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (officialBtn) {
     officialBtn.hidden = !hasOfficialUrl;
     officialBtn.dataset.url = officialUrl;
-    officialBtn.textContent = isMac ? "打开官方页面" : "下载 VB-Cable";
+    officialBtn.textContent = isMac ? t("speech.tpDriverOpenOfficialMac") : t("speech.tpDownloadVBCable");
   }
   if (recheckBtn) recheckBtn.disabled = false;
 
   if (!status.supported) {
     card.classList.add("unsupported");
     icon.textContent = "!";
-    title.textContent = `当前系统暂不支持 ${driverName}`;
-    desc.textContent = status.message || "请确认系统版本和 CPU 架构是否受支持。";
+    title.textContent = t("speech.tpDriverUnsupportedTitle", { name: driverName });
+    desc.textContent = status.message || t("speech.tpDriverUnsupportedDesc");
     if (vmicEl) {
       vmicEl.checked = false;
       vmicEl.disabled = true;
@@ -547,7 +551,7 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
   if (status.installed) {
     card.classList.add("installed");
     icon.textContent = "✓";
-    title.textContent = "已检测到音频渠道";
+    title.textContent = t("speech.tpDriverInstalledTitle");
     desc.textContent = "";
     desc.style.display = "none";
     if (vmicEl) vmicEl.disabled = false;
@@ -559,16 +563,36 @@ function renderThirdPartyDriverStatus(status = state.thirdPartyDriverStatus) {
 
   card.classList.add("missing");
   icon.textContent = "!";
-  title.textContent = `未检测到 ${driverName}`;
+  title.textContent = t("speech.tpDriverMissingTitle", { name: driverName });
   if (isMac) {
-    desc.textContent = "点击「安装 VoiceMind Mic」按钮一键安装虚拟音频驱动，安装完成后重新检测。";
+    desc.textContent = t("speech.tpDriverMacMissingDesc");
     if (installBtn) installBtn.style.display = "";
     if (officialBtn) officialBtn.hidden = true;
   } else {
-    desc.textContent = "点击下载按钮后，VoiceMind 会用浏览器打开 VB-Audio 官方 ZIP 下载链接，并弹出安装教程。下载完成后请手动解压，运行官方安装器，完成后重启并重新检测。";
+    desc.textContent = t("speech.tpDriverWinMissingDesc");
     if (installBtn) installBtn.style.display = "none";
   }
   if (vmicEl) vmicEl.disabled = false;
+}
+
+// Show a compact banner inside the third-party config panel only when the
+// driver is NOT installed. The full status card now lives on the Permissions
+// page; here we just nudge the user to go there.
+function updateThirdPartyDriverBanner() {
+  const banner = document.getElementById("tp-driver-banner");
+  const titleEl = document.getElementById("tp-driver-banner-title");
+  if (!banner) return;
+  const status = state.thirdPartyDriverStatus;
+  // Hide while checking or when installed/supported-and-ok.
+  if (state.thirdPartyDriverChecking || !status) { banner.hidden = true; return; }
+  if (status.supported && status.installed) { banner.hidden = true; return; }
+  // Missing or unsupported → show banner with appropriate title.
+  banner.hidden = false;
+  if (titleEl) {
+    titleEl.textContent = status.supported
+      ? t("permissions.driverBannerTitle")
+      : t("permissions.driverBannerUnsupportedTitle");
+  }
 }
 
 async function checkThirdPartyDriverStatus({ showToast = false } = {}) {
@@ -581,7 +605,7 @@ async function checkThirdPartyDriverStatus({ showToast = false } = {}) {
       installed: false,
       official_url: isMac ? "" : VB_CABLE_OFFICIAL_URL,
       required_driver: isMac ? "VoiceMind Mic" : "VB-Audio Virtual Cable",
-      message: "预览模式无法检测本机驱动状态。",
+      message: t("speech.tpDriverPreviewMsg"),
     };
     renderThirdPartyDriverStatus();
     return state.thirdPartyDriverStatus;
@@ -593,8 +617,8 @@ async function checkThirdPartyDriverStatus({ showToast = false } = {}) {
     const status = await invoke("check_third_party_virtual_audio_driver");
     state.thirdPartyDriverStatus = status;
     if (showToast) {
-      if (isThirdPartyVirtualMicReady(status)) toast("虚拟音频驱动已就绪");
-      else toast("未检测到可用的虚拟音频驱动");
+      if (isThirdPartyVirtualMicReady(status)) toast(t("speech.tpDriverReadyToast"));
+      else toast(t("speech.tpDriverMissingToast"));
     }
     return status;
   } catch (e) {
@@ -640,18 +664,18 @@ function openEngineConfig(engine) {
   if (configPanelStatus) {
     configPanelStatus.className = "config-panel-status";
     if (engine === "cloud") {
-      configPanelStatus.textContent = state.asrConfigured ? "已配置" : "未配置";
+      configPanelStatus.textContent = state.asrConfigured ? t("speech.configured") : t("speech.notConfigured");
       configPanelStatus.classList.add(state.asrConfigured ? "available" : "warning");
     } else if (engine === "qwen3_local") {
       const selectable = isEngineSelectable("qwen3_local");
-      configPanelStatus.textContent = selectable ? "已就绪" : "未就绪";
+      configPanelStatus.textContent = selectable ? t("speech.ready") : t("speech.notReady");
       configPanelStatus.classList.add(selectable ? "available" : "warning");
     } else if (engine === "third_party") {
-      configPanelStatus.textContent = state.thirdPartyConfigured ? "已配置" : "未配置";
+      configPanelStatus.textContent = state.thirdPartyConfigured ? t("speech.configured") : t("speech.notConfigured");
       configPanelStatus.classList.add(state.thirdPartyConfigured ? "available" : "warning");
     } else if (engine === "sensevoice") {
       const selectable = isEngineSelectable("sensevoice");
-      configPanelStatus.textContent = selectable ? "已就绪" : "未就绪";
+      configPanelStatus.textContent = selectable ? t("speech.ready") : t("speech.notReady");
       configPanelStatus.classList.add(selectable ? "available" : "warning");
     }
   }
@@ -803,9 +827,10 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       else if (state.connected) dot.classList.add("connected");
       document.getElementById("side-title").textContent = connLabel();
       const transportTag = state.transport === "ble" ? ` · ${t("status.ble")}` : "";
-      document.getElementById("side-detail").textContent = state.deviceName
-        ? `${state.deviceName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
-        : t("status.waitingIPhone");
+      const displayName = friendlyDevice(state.deviceName);
+      document.getElementById("side-detail").textContent = displayName
+        ? `${displayName}${transportTag} ${state.listening ? t("status.sendingVoice") : t("status.connectedSuffix")}`
+        : (pairedName() ? t("status.pairedOfflineDetail", { device: pairedName() }) : t("status.waitingIPhone"));
 
       const connBadge = document.getElementById("home-badge-conn");
       if (connBadge) {
@@ -1293,8 +1318,37 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         // Only auto-select if no engine saved or saved engine is definitely
         // unavailable (not just not loaded yet) — otherwise the saved selection
         // is silently reverted on every restart while status is still loading.
-        if (!s.asr_engine || (!isEngineSelectable(s.asr_engine) && s.asr_engine !== "qwen3_local" && s.asr_engine !== "sensevoice")) {
-          await selectAsrEngine(getPreferredEngine(), { silent: true });
+        const savedEngineAtBoot = s.asr_engine;
+        const isAsyncLoadingEngine =
+          (savedEngineAtBoot === "qwen3_local" && !state.qwen3StatusLoaded) ||
+          (savedEngineAtBoot === "sensevoice" && !state.sensevoiceStatusLoaded);
+        const savedEngineDefinitelyUnavailable =
+          !savedEngineAtBoot ||
+          (savedEngineAtBoot === "local" && state.isWindows) ||
+          (!isEngineSelectable(savedEngineAtBoot) &&
+            !isAsyncLoadingEngine &&
+            savedEngineAtBoot !== "qwen3_local" &&
+            savedEngineAtBoot !== "sensevoice");
+        if (savedEngineDefinitelyUnavailable) {
+          const switched = await selectAsrEngine(getPreferredEngine(), { silent: true });
+          // selectAsrEngine refuses to persist a non-selectable engine. On
+          // Windows the saved "local" engine is permanently disabled, so if no
+          // engine is selectable yet (models still loading / cloud not
+          // configured) we still must correct the persisted value — otherwise
+          // history re-recognition on the backend keeps reading the dead
+          // "local" selection. Fall back to the platform default (sensevoice).
+          if (!switched && savedEngineAtBoot === "local" && state.isWindows) {
+            const corrected = "sensevoice";
+            try {
+              await invoke("save_settings", { settings: { ...state.settings, asr_engine: corrected } });
+              if (state.settings) state.settings.asr_engine = corrected;
+              state.pendingEngine = corrected;
+              renderEngineSelection();
+              console.info("Corrected dead 'local' engine to 'sensevoice' on Windows");
+            } catch (e) {
+              console.warn("Failed to correct dead local engine:", e);
+            }
+          }
         }
         if (s.theme) applyTheme(s.theme);
         if (s.accent) applyAccent(s.accent);
@@ -1857,7 +1911,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       try {
         await invoke("delete_sensevoice_model");
         state.sensevoiceDownloaded = false;
-        toast("已删除 SenseVoice 模型");
+        toast(t("speech.senseDeleted"));
         renderSensevoiceCard();
         renderEngineSelection();
         const saved = state.settings && state.settings.asr_engine;
@@ -2407,6 +2461,10 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     });
     document.getElementById("tp-driver-recheck")?.addEventListener("click", () => {
       checkThirdPartyDriverStatus({ showToast: true });
+    });
+    document.getElementById("tp-driver-goto-perm")?.addEventListener("click", () => {
+      // Navigate to the Permissions page (where the full driver card now lives).
+      document.querySelector('[data-page="permissions"]')?.click();
     });
     document.getElementById("vb-cable-guide-close")?.addEventListener("click", hideVbCableInstallGuide);
     document.getElementById("vb-cable-guide-modal")?.addEventListener("click", event => {
