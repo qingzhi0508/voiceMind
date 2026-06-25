@@ -64,7 +64,7 @@ function Get-ReleaseBundleArtifacts {
   $allFiles = Get-ChildItem -LiteralPath $BundleRoot -Recurse -File
 
   $installerCandidates = $allFiles | Where-Object {
-    $_.Extension -in @(".msi", ".exe") -and $_.Name -match "setup"
+    $_.Extension -in @(".msi", ".exe") -and ($_.Name -match "setup" -or $_.Extension -eq ".msi")
   }
 
   $updaterPairs = foreach ($sig in $allFiles | Where-Object { $_.Name.EndsWith(".sig") }) {
