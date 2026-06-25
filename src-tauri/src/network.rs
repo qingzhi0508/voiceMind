@@ -486,6 +486,10 @@ pub struct Connection {
     pub audio_buffer: Vec<u8>,
     pub audio_sample_rate: u32,
     pub audio_channels: u32,
+    /// Snapshot of the ASR engine used by the current recording session (only set
+    /// for the two heavy local engines: "sensevoice" / "qwen3_onnx"). Drives
+    /// balanced begin/end session-counting for idle-reaping. None for other engines.
+    pub session_asr_engine: Option<String>,
 }
 
 pub struct ConnectionManager {
@@ -582,6 +586,10 @@ impl ConnectionManager {
         let onnx_engine = self.qwen3_onnx_engine.clone();
         let onnx_loading = self.onnx_loading.clone();
         let sensevoice_engine = self.sensevoice_engine.clone();
+        let engine_usage = self
+            .engine_usage
+            .clone()
+            .expect("engine_usage set in setup");
         let addr = format!("0.0.0.0:{port}");
         let socket = socket2::Socket::new(
             socket2::Domain::IPV4,
@@ -631,6 +639,7 @@ impl ConnectionManager {
                                 let onnx_loading_clone = onnx_loading.clone();
                                 let sensevoice_engine_clone =
                                     sensevoice_engine.as_ref().map(|e| e.clone());
+                                let engine_usage_clone = engine_usage.clone();
                                 tokio::spawn(async move {
                                     if let Err(err) = handle_connection(
                                         conn_id,
@@ -644,6 +653,7 @@ impl ConnectionManager {
                                         onnx_engine_clone,
                                         onnx_loading_clone,
                                         sensevoice_engine_clone,
+                                        &engine_usage_clone,
                                     )
                                     .await
                                     {
@@ -852,6 +862,7 @@ impl ConnectionManager {
                 audio_buffer: Vec::new(),
                 audio_sample_rate: 16000,
                 audio_channels: 1,
+                session_asr_engine: None,
             },
         );
         drop(conns); // 先释放 connections 写锁，预热只锁 settings
@@ -889,6 +900,10 @@ impl ConnectionManager {
     ) -> Result<(), String> {
         let message_type = MessageType::from_str(&envelope.type_)
             .ok_or_else(|| format!("Unknown message type: {}", envelope.type_))?;
+        let engine_usage = self
+            .engine_usage
+            .clone()
+            .expect("engine_usage set in setup");
 
         match message_type {
             MessageType::AudioStart => {
@@ -904,6 +919,7 @@ impl ConnectionManager {
                     self.qwen3_onnx_engine.as_ref(),
                     self.onnx_loading.as_ref(),
                     self.sensevoice_engine.as_ref(),
+                    &engine_usage,
                 )
                 .await
             }
@@ -930,6 +946,7 @@ impl ConnectionManager {
                         .ok_or("Settings store not initialized")?,
                     self.qwen3_onnx_engine.as_ref(),
                     self.sensevoice_engine.as_ref(),
+                    &engine_usage,
                 )
                 .await
             }
@@ -1020,6 +1037,7 @@ async fn handle_connection(
     onnx_engine: Option<Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
     onnx_loading: Option<Arc<std::sync::atomic::AtomicBool>>,
     sensevoice_engine: Option<Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>>,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     info!("handle_connection START: conn_id={}", conn_id);
     let (reader, writer) = stream.into_split();
@@ -1050,6 +1068,7 @@ async fn handle_connection(
                 audio_buffer: Vec::new(),
                 audio_sample_rate: 16000,
                 audio_channels: 1,
+                session_asr_engine: None,
             },
         );
     }
@@ -1085,6 +1104,7 @@ async fn handle_connection(
         onnx_engine.as_ref(),
         onnx_loading.as_ref(),
         sensevoice_engine.as_ref(),
+        engine_usage,
     )
     .await;
 
@@ -1097,6 +1117,13 @@ async fn handle_connection(
         info!("Connection {} closed", conn.id);
         let mut conn = conn;
         cleanup_third_party_session(&mut conn, "connection closed");
+        // Balance begin_session: if a heavy-engine session was in flight when the
+        // socket dropped, decrement so active_sessions can't leak (a leak would
+        // block the reaper from ever unloading). No mark_used — transcription
+        // didn't complete via this path.
+        if let Some(eng) = &conn.session_asr_engine {
+            engine_usage.end_session(eng);
+        }
         // Abort Qwen3 VAD poll task if running
         if let Some(handle) = conn.qwen3_vad_poll_task {
             handle.abort();
@@ -1141,6 +1168,7 @@ async fn read_loop(
     sensevoice_engine: Option<
         &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
     >,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     loop {
         let mut length_buf = [0_u8; 4];
@@ -1184,6 +1212,7 @@ async fn read_loop(
             onnx_engine,
             onnx_loading,
             sensevoice_engine,
+            engine_usage,
         )
         .await?;
     }
@@ -1203,6 +1232,7 @@ async fn process_message(
     sensevoice_engine: Option<
         &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
     >,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     let message_type = MessageType::from_str(&envelope.type_)
         .ok_or_else(|| format!("Unknown message type: {}", envelope.type_))?;
@@ -1270,6 +1300,7 @@ async fn process_message(
                 onnx_engine,
                 onnx_loading,
                 sensevoice_engine,
+                engine_usage,
             )
             .await
         }
@@ -1287,6 +1318,7 @@ async fn process_message(
                 settings_store,
                 onnx_engine,
                 sensevoice_engine,
+                engine_usage,
             )
             .await
         }
@@ -1844,6 +1876,7 @@ async fn handle_audio_start(
     sensevoice_engine: Option<
         &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
     >,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     let payload: AudioStartPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid audioStart payload: {}", e))?;
@@ -2396,6 +2429,14 @@ async fn handle_audio_start(
 
         conn.state = ConnectionState::Listening;
         conn.current_session_id = Some(payload.session_id.clone());
+        // Track usage for idle-reaping of heavy local engines: begin session +
+        // snapshot the engine so handle_audio_end / disconnect can balance it.
+        if asr_engine == "sensevoice" || asr_engine == "qwen3_onnx" {
+            engine_usage.begin_session(&asr_engine);
+            conn.session_asr_engine = Some(asr_engine.clone());
+        } else {
+            conn.session_asr_engine = None;
+        }
         conn.last_audio_activity = Some(Instant::now());
         conn.virtual_mic_bytes_sent = 0;
         conn.streaming_cloud_asr = streaming_cloud_asr;
@@ -2698,6 +2739,7 @@ async fn handle_audio_end(
     sensevoice_engine: Option<
         &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
     >,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     let payload: AudioEndPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid audioEnd payload: {}", e))?;
@@ -2718,6 +2760,7 @@ async fn handle_audio_end(
         third_party_keys,
         third_party_shortcut_mode,
         mut third_party_default_input_guard,
+        session_asr_engine,
     ) = {
         let mut conns = connections.write().await;
         let conn = conns.get_mut(conn_id).ok_or("Connection not found")?;
@@ -2735,6 +2778,7 @@ async fn handle_audio_end(
         let tp_keys = conn.third_party_shortcut_keys.take();
         let tp_mode = conn.third_party_shortcut_mode.take();
         let tp_default_input_guard = conn.third_party_default_input_guard.take();
+        let session_asr_engine = conn.session_asr_engine.take();
         let buf = std::mem::take(&mut conn.audio_buffer);
         let sr = conn.audio_sample_rate;
         let ch = conn.audio_channels;
@@ -2743,7 +2787,7 @@ async fn handle_audio_end(
         let did = conn.device_id.clone();
         (
             buf, sr, ch, dn, sid, sk, did, streaming, vad, poll_task, onnx, tp_keys, tp_mode,
-            tp_default_input_guard,
+            tp_default_input_guard, session_asr_engine,
         )
     };
 
@@ -2764,6 +2808,11 @@ async fn handle_audio_end(
             "empty audio end",
         );
         release_third_party_default_input_guard(third_party_default_input_guard.take());
+        // Balance begin_session even when the captured audio is empty, so the
+        // active-sessions counter can't leak and block idle-reaping.
+        if let Some(eng) = &session_asr_engine {
+            engine_usage.end_session(eng);
+        }
         return Ok(());
     }
 
@@ -2832,6 +2881,9 @@ async fn handle_audio_end(
             "Third-party ASR: audio end processed, original audio saved: {:?}",
             history_audio_path
         );
+        if let Some(eng) = &session_asr_engine {
+            engine_usage.end_session(eng);
+        }
         return Ok(());
     }
 
@@ -3065,6 +3117,9 @@ async fn handle_audio_end(
                     "SenseVoice engine failed to load within 90 seconds".to_string(),
                     true,
                 );
+                if let Some(eng) = &session_asr_engine {
+                    engine_usage.end_session(eng);
+                }
                 return Err("SenseVoice engine failed to load".to_string());
             }
             let f32_samples: Vec<f32> = audio_data
@@ -3199,6 +3254,14 @@ async fn handle_audio_end(
                 );
             }
         }
+    }
+
+    // Single tail: end the in-flight session-count regardless of outcome so the
+    // counter can't leak and block idle-reaping. Refresh last_used too, since real
+    // transcription work happened (success or failure) and the engine is still hot.
+    if let Some(eng) = &session_asr_engine {
+        engine_usage.mark_used(eng);
+        engine_usage.end_session(eng);
     }
 
     Ok(())
