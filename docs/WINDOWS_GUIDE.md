@@ -1,8 +1,8 @@
-# VoiceMind Windows 版本使用指南
+# 语麦 VoiceMind Windows 版本使用指南
 
 ## 简介
 
-VoiceMind Windows 是一个将 iPhone 作为无线麦克风的应用程序，支持本地和云端语音识别，让您可以通过 iPhone 远距离控制 Windows 电脑的文字输入。
+语麦（VoiceMind）Windows 是一个将 iPhone 作为无线麦克风的应用程序，支持本地和云端语音识别，让您可以通过 iPhone 远距离控制 Windows 电脑的文字输入。
 
 ## 功能特性
 
