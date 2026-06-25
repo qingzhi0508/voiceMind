@@ -11,6 +11,7 @@ mod pairing;
 mod platform;
 pub mod qwen3_onnx;
 pub mod sensevoice;
+pub mod engine_usage;
 mod qwen_asr;
 mod settings;
 #[cfg(windows)]
