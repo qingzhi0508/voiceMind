@@ -1574,6 +1574,34 @@ async fn ensure_sensevoice_loaded(
     Ok(())
 }
 
+/// Ensure the qwen3_onnx engine is loaded. Mirrors `ensure_sensevoice_loaded`.
+/// Used by history re-recognition so a reaper-unloaded engine is reloaded on demand.
+async fn ensure_qwen3_onnx_loaded(
+    engine_arc: Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>,
+    model_size: String,
+) -> Result<(), String> {
+    {
+        let guard = engine_arc.lock().unwrap();
+        if guard.is_some() {
+            return Ok(());
+        }
+    }
+    if !crate::qwen3_onnx::model::is_onnx_model_downloaded(&model_size) {
+        return Err("Qwen3 ONNX model not downloaded".to_string());
+    }
+    let model_dir = crate::qwen3_onnx::model::get_onnx_model_dir(&model_size);
+    let engine = tokio::task::spawn_blocking(move || {
+        crate::qwen3_onnx::engine::Qwen3AsrEngine::new(&model_dir)
+    })
+    .await
+    .map_err(|e| format!("Task error: {}", e))?
+    .map_err(|e| format!("Qwen3 ONNX engine init failed: {}", e))?;
+    let mut guard = engine_arc.lock().unwrap();
+    *guard = Some(engine);
+    tracing::info!("Qwen3 ONNX engine loaded on demand for history re-recognition");
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> Result<HistoryAudioRecognitionResult, String> {
     let (audio_path, engine, settings) = {
@@ -1640,6 +1668,12 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             crate::qwen_asr::recognize_offline(pcm_data, wav_info.sample_rate, wav_info.channels, &config).await?
         }
         "qwen3_onnx" => {
+            // Reload on demand in case the reaper unloaded the idle engine.
+            ensure_qwen3_onnx_loaded(
+                state.qwen3_onnx_engine.clone(),
+                settings.qwen3_asr.model_size.clone(),
+            )
+            .await?;
             let audio_data = std::fs::read(&audio_path)
                 .map_err(|e| format!("Failed to read audio: {}", e))?;
             let pcm_start = find_pcm_start(&audio_data)?;
@@ -1649,7 +1683,9 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let onnx_engine = engine_guard.as_ref()
                 .ok_or_else(|| "ONNX engine not loaded. Please load it first.".to_string())?;
             let samples = pcm_i16_to_f32(pcm_data);
-            onnx_engine.transcribe(&samples, wav_info.sample_rate)?
+            let text = onnx_engine.transcribe(&samples, wav_info.sample_rate)?;
+            state.engine_usage.mark_used("qwen3_onnx");
+            text
         }
         "sensevoice" => {
             // Load the engine on demand if the model exists but the engine was
@@ -1664,7 +1700,9 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let sv_engine = engine_guard.as_ref()
                 .ok_or_else(|| "SenseVoice engine failed to load".to_string())?;
             let samples = pcm_i16_to_f32(pcm_data);
-            sv_engine.transcribe(&samples, wav_info.sample_rate)?
+            let text = sv_engine.transcribe(&samples, wav_info.sample_rate)?;
+            state.engine_usage.mark_used("sensevoice");
+            text
         }
         _ => {
             // Default: local / system speech
@@ -2357,6 +2395,7 @@ pub async fn load_qwen3_onnx_engine(
             let mut guard = engine_arc.lock().unwrap();
             *guard = Some(engine);
             tracing::info!("Qwen3 ONNX engine loaded for model size {}", model_size);
+            state.engine_usage.mark_used("qwen3_onnx");
         }
         Err(e) => {
             tracing::error!("Qwen3 ONNX engine load failed: {}", e);
@@ -2422,6 +2461,7 @@ pub async fn load_sensevoice_engine(state: State<'_, AppState>) -> Result<(), St
         let mut guard = engine_arc.lock().unwrap();
         *guard = Some(engine);
         tracing::info!("SenseVoice engine loaded");
+        state.engine_usage.mark_used("sensevoice");
     })
 }
 
