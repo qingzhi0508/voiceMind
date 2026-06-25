@@ -56,6 +56,7 @@ pub struct AppState {
     pub qwen3_onnx_engine: Arc<std::sync::Mutex<Option<qwen3_onnx::engine::Qwen3AsrEngine>>>,
     pub onnx_loading: Arc<std::sync::atomic::AtomicBool>,
     pub sensevoice_engine: Arc<std::sync::Mutex<Option<sensevoice::SenseVoiceEngine>>>,
+    pub engine_usage: Arc<engine_usage::EngineUsageState>,
     pub ble_manager: Arc<ble::BleManager>,
 }
 
@@ -286,6 +287,7 @@ fn main() {
                 qwen3_onnx_engine: Arc::new(std::sync::Mutex::new(None)),
                 onnx_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 sensevoice_engine: Arc::new(std::sync::Mutex::new(None)),
+                engine_usage: Arc::new(engine_usage::EngineUsageState::new()),
                 ble_manager: Arc::new(ble::BleManager::new()),
             };
 
@@ -323,6 +325,7 @@ fn main() {
             let onnx_engine = app.state::<AppState>().qwen3_onnx_engine.clone();
             let onnx_loading = app.state::<AppState>().onnx_loading.clone();
             let sensevoice_engine = app.state::<AppState>().sensevoice_engine.clone();
+            let engine_usage = app.state::<AppState>().engine_usage.clone();
             let app_handle = app.handle().clone();
             let server_port = init_settings.server_port;
             let auto_start_ble = init_settings.ble_active;
@@ -345,6 +348,7 @@ fn main() {
                     conn_mgr_guard.set_onnx_engine(onnx_engine);
                     conn_mgr_guard.set_onnx_loading(onnx_loading);
                     conn_mgr_guard.set_sensevoice_engine(sensevoice_engine);
+                    conn_mgr_guard.set_engine_usage(engine_usage);
                 }
 
                 // Start WebSocket server

@@ -503,6 +503,7 @@ pub struct ConnectionManager {
     onnx_loading: Option<Arc<std::sync::atomic::AtomicBool>>,
     sensevoice_engine:
         Option<Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>>,
+    engine_usage: Option<Arc<crate::engine_usage::EngineUsageState>>,
 }
 
 impl ConnectionManager {
@@ -520,6 +521,7 @@ impl ConnectionManager {
             qwen3_onnx_engine: None,
             onnx_loading: None,
             sensevoice_engine: None,
+            engine_usage: None,
         }
     }
 
@@ -555,6 +557,10 @@ impl ConnectionManager {
         engine: Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
     ) {
         self.sensevoice_engine = Some(engine);
+    }
+
+    pub fn set_engine_usage(&mut self, usage: Arc<crate::engine_usage::EngineUsageState>) {
+        self.engine_usage = Some(usage);
     }
 
     pub async fn start_server(
