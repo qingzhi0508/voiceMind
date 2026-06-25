@@ -1689,9 +1689,36 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<crate::settings:
 
 #[tauri::command]
 pub async fn save_settings(state: State<'_, AppState>, settings: crate::settings::Settings) -> Result<(), String> {
-    let mut store = state.settings_store.lock().await;
-    store.update(settings)?;
-    tracing::info!("Settings saved");
+    let (old_engine, new_engine) = {
+        let mut store = state.settings_store.lock().await;
+        let old = store.get().asr_engine.clone();
+        store.update(settings)?;
+        let new = store.get().asr_engine.clone();
+        (old, new)
+    };
+    tracing::info!("Settings saved (asr_engine: {} -> {})", old_engine, new_engine);
+
+    // On engine switch, unload the switched-away heavy local engine immediately
+    // to free hundreds of MB. If it still has an active recording session (rare —
+    // switching mid-recording), skip: "don't unload mid-session" — the reaper
+    // handles it once the session ends.
+    if old_engine != new_engine {
+        let usage = &state.engine_usage;
+        if old_engine == "sensevoice"
+            && new_engine != "sensevoice"
+            && usage.active_sessions("sensevoice") == 0
+        {
+            *state.sensevoice_engine.lock().unwrap() = None;
+            tracing::info!("SenseVoice unloaded on engine switch to {}", new_engine);
+        }
+        if old_engine == "qwen3_onnx"
+            && new_engine != "qwen3_onnx"
+            && usage.active_sessions("qwen3_onnx") == 0
+        {
+            *state.qwen3_onnx_engine.lock().unwrap() = None;
+            tracing::info!("Qwen3 ONNX unloaded on engine switch to {}", new_engine);
+        }
+    }
     Ok(())
 }
 
