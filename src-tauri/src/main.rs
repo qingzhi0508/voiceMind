@@ -293,7 +293,7 @@ fn main() {
 
             let overlay_window =
                 WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
-                    .title("VoiceMind Overlay")
+                    .title("语麦")
                     .visible(false)
                     .transparent(true)
                     .decorations(false)
@@ -420,10 +420,10 @@ fn main() {
                 .map(|l| l.to_lowercase().starts_with("zh"))
                 .unwrap_or(false);
 
-            let quit_text = if is_zh { "退出 VoiceMind" } else { "Quit VoiceMind" };
+            let quit_text = if is_zh { "退出语麦" } else { "Quit VoiceMind" };
             let show_text = if is_zh { "显示窗口" } else { "Show Window" };
             let pair_text = if is_zh { "开始配对" } else { "Start Pairing" };
-            let tooltip_text = if is_zh { "VoiceMind - iPhone 无线麦克风" } else { "VoiceMind - iPhone as Microphone" };
+            let tooltip_text = if is_zh { "语麦 - iPhone 无线麦克风" } else { "VoiceMind - iPhone as Microphone" };
 
             let quit_item = MenuItem::with_id(app, "quit", quit_text, true, None::<&str>)?;
             let show_item = MenuItem::with_id(app, "show", show_text, true, None::<&str>)?;

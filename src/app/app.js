@@ -1548,7 +1548,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
             try {
               await invoke("open_accessibility_settings");
             } catch (_) {}
-            toast("请在系统设置中授权后重启 VoiceMind");
+            toast("请在系统设置中授权后重启语麦");
           });
           btn._listenerAdded = true;
         }
@@ -2410,7 +2410,7 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
       const url = btn?.dataset.url || "";
       if (!url) return;
       if (url.includes("download.vb-audio.com")) {
-        const ok = confirm("VoiceMind 将使用本机浏览器打开 VB-Audio 官方 ZIP 下载链接。\n\n下载完成后，请在浏览器的下载目录中找到 VBCABLE_Driver_Pack45.zip，手动解压，然后按安装教程运行官方安装器。\n\n是否继续？");
+        const ok = confirm("语麦将使用本机浏览器打开 VB-Audio 官方 ZIP 下载链接。\n\n下载完成后，请在浏览器的下载目录中找到 VBCABLE_Driver_Pack45.zip，手动解压，然后按安装教程运行官方安装器。\n\n是否继续？");
         if (!ok) return;
         shellOpen(url);
         showVbCableInstallGuide({ official_url: url });

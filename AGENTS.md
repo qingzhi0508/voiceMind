@@ -1,4 +1,4 @@
-# VoiceMind
+# 语麦 VoiceMind
 
 Tauri v2 + Rust 桌面应用。将手机变成电脑的无线麦克风，支持语音识别和文字注入。
 支持编译成mac,windows 版本软件
