@@ -64,7 +64,7 @@ function Get-ReleaseBundleArtifacts {
   $allFiles = Get-ChildItem -LiteralPath $BundleRoot -Recurse -File
 
   $installerCandidates = $allFiles | Where-Object {
-    $_.Extension -in @(".msi", ".exe") -and $_.Name -match "setup|VoiceMind_"
+    $_.Extension -in @(".msi", ".exe") -and $_.Name -match "setup"
   }
 
   $updaterPairs = foreach ($sig in $allFiles | Where-Object { $_.Name.EndsWith(".sig") }) {
@@ -155,7 +155,7 @@ $manifestScriptPath = Join-Path $windowsRoot "scripts\generate-updater-manifest.
 $bundleRoot = Join-Path $windowsRoot "src-tauri\target\release\bundle"
 $releaseVersion = if ($Version) { $Version } else { Get-TauriConfigVersion -ConfigPath $tauriConfigPath }
 $releaseTag = if ($Tag) { $Tag } else { "v$releaseVersion" }
-$releaseTitleValue = if ($ReleaseTitle) { $ReleaseTitle } else { "VoiceMind Windows $releaseTag" }
+$releaseTitleValue = if ($ReleaseTitle) { $ReleaseTitle } else { "语麦 Windows $releaseTag" }
 $manifestOutputPath = Join-Path $bundleRoot "latest.json"
 
 if (-not $SkipBuild) {

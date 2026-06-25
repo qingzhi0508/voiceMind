@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VoiceMind",
+  "productName": "语麦",
   "identifier": "com.voicemind.voiceinput",
   "version": "0.8.1",
   "build": {

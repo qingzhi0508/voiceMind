@@ -3,7 +3,7 @@
 
 !macro NSIS_HOOK_POSTINSTALL
     ; Add inbound TCP firewall rule for VoiceMind
-    nsExec::ExecToStack 'netsh advfirewall firewall add rule name="VoiceMind" dir=in action=allow program="$INSTDIR\VoiceMind.exe" protocol=TCP localport=8765 enable=yes profile=any'
+    nsExec::ExecToStack 'netsh advfirewall firewall add rule name="VoiceMind" dir=in action=allow program="$INSTDIR\语麦.exe" protocol=TCP localport=8765 enable=yes profile=any'
     Pop $0
     Pop $1
     ${If} $0 == 0
