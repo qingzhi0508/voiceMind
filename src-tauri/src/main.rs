@@ -534,6 +534,43 @@ fn main() {
                 .unwrap_or_else(|_| "Not set".to_string());
             info!("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: {}", webview2_status);
 
+            // Idle-engine reaper: every 60s unload heavy local engines that have
+            // been unused for >= 60s with no active recording session. Frees hundreds
+            // of MB when the user idles on a different engine or stops recording.
+            // reap_engine guards on active_sessions, so a live session is never torn
+            // down; a reaped engine is auto-reloaded on next use (load commands /
+            // ensure_*_loaded in history re-recognition).
+            let reaper_sv_engine = app.state::<AppState>().sensevoice_engine.clone();
+            let reaper_onnx_engine = app.state::<AppState>().qwen3_onnx_engine.clone();
+            let reaper_usage = app.state::<AppState>().engine_usage.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(crate::engine_usage::IDLE_THRESHOLD).await;
+                    let sv_engine = reaper_sv_engine.clone();
+                    let onnx_engine = reaper_onnx_engine.clone();
+                    let usage = reaper_usage.clone();
+                    // reap_engine locks each engine's Mutex only briefly and never
+                    // alongside last_used, so it can't deadlock with transcription.
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::engine_usage::reap_engine(
+                            &sv_engine,
+                            &usage.sensevoice_last_used,
+                            &usage.sensevoice_active_sessions,
+                            crate::engine_usage::IDLE_THRESHOLD,
+                            "SenseVoice",
+                        );
+                        crate::engine_usage::reap_engine(
+                            &onnx_engine,
+                            &usage.qwen3_onnx_last_used,
+                            &usage.qwen3_onnx_active_sessions,
+                            crate::engine_usage::IDLE_THRESHOLD,
+                            "Qwen3 ONNX",
+                        );
+                    })
+                    .await;
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
