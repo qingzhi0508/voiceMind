@@ -1,6 +1,6 @@
 {
   "name": "voice-mind-windows",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "VoiceMind for Windows",
   "scripts": {
     "dev": "vite",
