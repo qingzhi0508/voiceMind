@@ -26,11 +26,17 @@ function initWindowFrame() {
   state.isWindows = isWindows;
   document.body.classList.toggle("platform-windows", isWindows);
 
-  // Mac（非 Windows）：SenseVoice 作为最后一个引擎选项展示。
+  // Mac（非 Windows）：引擎列表顺序固定为
+  // 系统语音 → 第三方 → 火山引擎 → SenseVoice → 千问 ASR。
   if (!isWindows) {
     const engineList = document.querySelector(".engine-list");
-    const sensevoiceRow = document.querySelector("[data-engine='sensevoice']");
-    if (engineList && sensevoiceRow) engineList.appendChild(sensevoiceRow);
+    if (engineList) {
+      const macOrder = ["local", "third_party", "cloud", "sensevoice", "qwen3_local"];
+      macOrder.forEach(engine => {
+        const row = engineList.querySelector(`[data-engine='${engine}']`);
+        if (row) engineList.appendChild(row); // 已存在则按序移动
+      });
+    }
   }
 
   if (!isWindows || !state.isTauri) return;
