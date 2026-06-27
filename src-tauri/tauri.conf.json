@@ -34,8 +34,7 @@
     "targets": "all",
     "resources": [
       "bin/*",
-      "bin/VoiceMindMic.driver/**/*",
-      "bin/sensevoice-small/**/*"
+      "bin/VoiceMindMic.driver/**/*"
     ],
     "icon": [
       "icons/32x32.png",

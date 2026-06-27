@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": [
+      "bin/*",
+      "bin/VoiceMindMic.driver/**/*",
+      "bin/sensevoice-small/**/*"
+    ]
+  }
+}
