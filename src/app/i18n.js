@@ -88,6 +88,7 @@ const messages = {
     "speech.qwenDesc": "离线识别 · 高精度 · 支持 30+ 语言",
     "speech.senseName": "本地引擎",
     "speech.senseDesc": "多语种离线识别 · 默认引擎",
+    "speech.senseDescMac": "多语种离线识别",
     "speech.downloadFailed": "下载失败",
     "speech.downloadComplete": "模型下载完成",
     "speech.confirmDelete": "确定删除 SenseVoice 模型？",
@@ -372,6 +373,7 @@ const messages = {
     "speech.qwenDesc": "Offline recognition · High accuracy · 30+ languages",
     "speech.senseName": "SenseVoice (Local)",
     "speech.senseDesc": "Multilingual offline ASR · Default",
+    "speech.senseDescMac": "Multilingual offline ASR",
     "speech.downloadFailed": "Download failed",
     "speech.downloadComplete": "Model download complete",
     "speech.confirmDelete": "Delete the SenseVoice model?",
@@ -768,6 +770,13 @@ export function applyI18n(root = document) {
   document.documentElement.lang = language;
 
   staticBindings.forEach(([selector, key]) => setText(selector, key));
+
+  // Mac: SenseVoice 非默认引擎、未内置——副标题去掉「默认引擎」后缀。
+  // 每次应用文案（含切换语言）都覆盖一次，避免被上面的静态绑定还原。
+  const isWinPlatform = /Win/i.test(navigator.userAgentData?.platform || navigator.platform || "");
+  if (!isWinPlatform) {
+    setText("[data-engine='sensevoice'] .engine-langs", "speech.senseDescMac");
+  }
   placeholderBindings.forEach(([selector, key]) => {
     const el = root.querySelector(selector);
     if (el) el.placeholder = t(key);

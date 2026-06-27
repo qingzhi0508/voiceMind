@@ -26,6 +26,13 @@ function initWindowFrame() {
   state.isWindows = isWindows;
   document.body.classList.toggle("platform-windows", isWindows);
 
+  // Mac（非 Windows）：SenseVoice 作为最后一个引擎选项展示。
+  if (!isWindows) {
+    const engineList = document.querySelector(".engine-list");
+    const sensevoiceRow = document.querySelector("[data-engine='sensevoice']");
+    if (engineList && sensevoiceRow) engineList.appendChild(sensevoiceRow);
+  }
+
   if (!isWindows || !state.isTauri) return;
 
   const appWindow = getCurrentWindow();
