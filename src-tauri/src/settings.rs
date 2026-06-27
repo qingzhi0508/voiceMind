@@ -233,7 +233,11 @@ impl Default for Settings {
             theme: "system".to_string(),
             accent: "amber".to_string(),
             history_retention_days: 30,
-            asr_engine: "sensevoice".to_string(),
+            asr_engine: if cfg!(target_os = "macos") {
+                "local".to_string()
+            } else {
+                "sensevoice".to_string()
+            },
             sensevoice_seeded: false,
             bonjour: BonjourSettings { enabled: true },
             asr: AsrSettings {
@@ -526,5 +530,17 @@ pub fn models_dir() -> std::path::PathBuf {
     #[cfg(not(target_os = "windows"))]
     {
         read_data_dir_from_disk().join("models")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_asr_engine_matches_platform() {
+        // macOS 默认本机系统语音识别；Windows 仍默认 SenseVoice（内置模型）。
+        let expected = if cfg!(target_os = "macos") { "local" } else { "sensevoice" };
+        assert_eq!(Settings::default().asr_engine, expected);
     }
 }
