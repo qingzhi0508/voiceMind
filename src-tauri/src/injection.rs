@@ -15,6 +15,7 @@ static RIGHT_ALT_HOLD_ACTIVE: std::sync::atomic::AtomicBool =
 pub use crate::platform::types::{ForegroundWindowGuard, InjectionMethod, TextInjector, LAST_INJECTED_CHAR_COUNT};
 pub use crate::platform::{
     get_clipboard_text, inject_text_with_fallback, set_clipboard_text, simulate_return_key, simulate_undo,
+    simulate_third_party_undo,
 };
 
 // ─── Shortcut parsing — Windows ───────────────────────────────────────────

@@ -531,6 +531,7 @@ impl BleManager {
                                     &state_store,
                                     &pairing_manager,
                                     &conn_mgr,
+                                    &settings_store,
                                     &outgoing_tx,
                                     &mut ctrl_reassembler,
                                     &value,
@@ -613,6 +614,7 @@ impl BleManager {
         state_store: &Arc<std::sync::Mutex<BleState>>,
         pairing_manager: &Option<Arc<tokio::sync::Mutex<crate::pairing::PairingManager>>>,
         conn_mgr: &Option<Arc<tokio::sync::Mutex<crate::network::ConnectionManager>>>,
+        settings_store: &Option<Arc<tokio::sync::Mutex<crate::settings::SettingsStore>>>,
         outgoing_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
         reassembler: &mut framing::ControlReassembler,
         data: &[u8],
@@ -802,9 +804,17 @@ impl BleManager {
                             }
                         }
                         "keyword" => {
-                            // Keyword confirm/undo from iPhone — route directly to handler
+                            // Keyword confirm/undo from iPhone — route directly to handler.
+                            // Read the active engine first so the undo path can pick the
+                            // right strategy (third-party uses simulate_third_party_undo).
+                            let asr_engine = match settings_store.as_ref() {
+                                Some(store) => {
+                                    store.lock().await.get().asr_engine.clone()
+                                }
+                                None => String::new(),
+                            };
                             info!("[BLE] Keyword message from device: {}", env.device_id);
-                            crate::network::handle_keyword_standalone(&env);
+                            crate::network::handle_keyword_standalone(&env, &asr_engine);
                         }
                         "textMessage" | "error" => {
                             info!("[BLE] {} message from device: {} ({} bytes payload)",

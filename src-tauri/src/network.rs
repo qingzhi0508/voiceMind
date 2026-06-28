@@ -1322,7 +1322,7 @@ async fn process_message(
             )
             .await
         }
-        MessageType::Keyword => handle_keyword(envelope).await,
+        MessageType::Keyword => handle_keyword(envelope, settings_store).await,
         MessageType::Error => handle_error(envelope).await,
         MessageType::PairSuccess => {
             info!(
@@ -3502,7 +3502,10 @@ async fn handle_error(envelope: Envelope) -> Result<(), String> {
 }
 
 /// Standalone keyword handler callable from BLE (no async needed).
-pub fn handle_keyword_standalone(envelope: &Envelope) {
+///
+/// `asr_engine` is the currently active engine (caller reads it from settings
+/// before invoking, since this function cannot await on the settings mutex).
+pub fn handle_keyword_standalone(envelope: &Envelope, asr_engine: &str) {
     let payload: Result<KeywordPayload, _> = serde_json::from_slice(&envelope.payload);
     match payload {
         Ok(p) => {
@@ -3513,7 +3516,13 @@ pub fn handle_keyword_standalone(envelope: &Envelope) {
                 }
                 KeywordAction::Undo => {
                     info!("Keyword undo (session={}, src=BLE)", p.session_id);
-                    crate::injection::simulate_undo();
+                    // See handle_keyword(): third-party text is injected by an
+                    // external input method, so the regular undo is a no-op.
+                    if asr_engine == "third_party" {
+                        crate::injection::simulate_third_party_undo();
+                    } else {
+                        crate::injection::simulate_undo();
+                    }
                 }
             }
         }
@@ -3523,7 +3532,10 @@ pub fn handle_keyword_standalone(envelope: &Envelope) {
     }
 }
 
-async fn handle_keyword(envelope: Envelope) -> Result<(), String> {
+async fn handle_keyword(
+    envelope: Envelope,
+    settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
+) -> Result<(), String> {
     let payload: KeywordPayload = serde_json::from_slice(&envelope.payload)
         .map_err(|e| format!("Invalid keyword payload: {}", e))?;
 
@@ -3534,7 +3546,18 @@ async fn handle_keyword(envelope: Envelope) -> Result<(), String> {
         }
         KeywordAction::Undo => {
             info!("Keyword undo (session={})", payload.session_id);
-            crate::injection::simulate_undo();
+            // The third-party engine's text is injected by an external input
+            // method, so LAST_INJECTED_CHAR_COUNT is always 0 and the regular
+            // simulate_undo() is a no-op. Use the dedicated undo path instead.
+            let asr_engine = {
+                let settings = settings_store.lock().await;
+                settings.get().asr_engine.clone()
+            };
+            if asr_engine == "third_party" {
+                crate::injection::simulate_third_party_undo();
+            } else {
+                crate::injection::simulate_undo();
+            }
         }
     }
     Ok(())

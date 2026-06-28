@@ -537,6 +537,140 @@ pub fn simulate_undo() {
     info!("Simulated undo: {} backspace keystrokes", char_count);
 }
 
+/// Check whether the foreground window belongs to a terminal emulator.
+///
+/// Terminals interpret Ctrl+Z as SIGTSTP (suspend process) instead of undo,
+/// so the caller must fall back to Backspace for terminal windows.
+///
+/// Detection is by window title keyword (Windows has no stable bundle id from
+/// the foreground HWND). Matches: Windows Terminal, PowerShell, cmd.exe,
+/// 命令提示符, ConEmu, WezTerm, Tabby, Neovide, VS Code's integrated terminal.
+///
+/// Returns `false` if the foreground window / title cannot be read (fail-open).
+pub fn is_foreground_terminal() -> bool {
+    let title = match WinForegroundWindowGuard::capture() {
+        Some(guard) => guard.get_window_title(),
+        None => return false,
+    };
+    if title.is_empty() {
+        return false;
+    }
+    // Substrings that reliably indicate a terminal window title.
+    const TERMINAL_KEYWORDS: &[&str] = &[
+        "Windows Terminal",
+        "PowerShell",
+        "cmd.exe",
+        "命令提示符",
+        "ConEmu",
+        "WezTerm",
+        "Tabby",
+        "Neovide",
+        "neovim",
+    ];
+    TERMINAL_KEYWORDS.iter().any(|kw| title.contains(kw))
+        || title.contains("Visual Studio Code") && title.contains("Terminal")
+}
+
+/// Simulate undo for the third-party ASR engine.
+///
+/// The third-party engine's text is injected by an external input method, so
+/// `LAST_INJECTED_CHAR_COUNT` is always 0 and the regular `simulate_undo()`
+/// is a no-op. Instead:
+///   - non-terminal apps → Ctrl+Z (clears the whole committed phrase);
+///   - terminal apps     → a single Backspace per tap (Ctrl+Z would SIGTSTP).
+pub fn simulate_third_party_undo() {
+    if is_foreground_terminal() {
+        let inputs: [INPUT; 2] = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_BACK,
+                        wScan: 0,
+                        dwFlags: KEYBD_EVENT_FLAGS(0),
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_BACK,
+                        wScan: 0,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+        ];
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+        info!("Third-party undo: terminal detected, sent one Backspace");
+        return;
+    }
+
+    // Ctrl+Z: VK_CONTROL = 0x11, 'Z' = 0x5A.
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
+    let inputs: [INPUT; 4] = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_LCONTROL,
+                    wScan: 0,
+                    dwFlags: KEYBD_EVENT_FLAGS(0),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x5A),
+                    wScan: 0,
+                    dwFlags: KEYBD_EVENT_FLAGS(0),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x5A),
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_LCONTROL,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+    info!("Third-party undo: sent Ctrl+Z");
+}
+
 // ---------------------------------------------------------------------------
 // Shortcut parsing and execution
 // ---------------------------------------------------------------------------

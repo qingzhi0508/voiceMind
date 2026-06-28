@@ -695,6 +695,113 @@ pub fn simulate_undo() {
     info!("Simulated undo: {} backspace keystrokes", char_count);
 }
 
+/// Check whether the frontmost application is a terminal emulator.
+///
+/// Terminals interpret Cmd+Z as SIGTSTP (suspend process) instead of undo,
+/// so the caller must fall back to Backspace for terminal apps.
+///
+/// Detects by the app's bundle identifier (more stable than the window title):
+///   - com.apple.Terminal          (macOS built-in Terminal)
+///   - com.googlecode.iterm2       (iTerm2)
+///   - com.todesktop.*             (to-packaged Electron terminals: Tabby, etc.)
+///   - com.microsoft.VSCode        (integrated terminal is the common undo trap)
+///   - com.github.wez.wezterm      (WezTerm)
+///   - com.neovide.neovide         (Neovide / Neovim GUI)
+///
+/// Returns `false` if the frontmost app cannot be determined (fail-open: treat
+/// unknown apps as non-terminal so Cmd+Z still works for the common case).
+pub fn is_foreground_terminal() -> bool {
+    unsafe {
+        let workspace: id = match msg_send![class!(NSWorkspace), sharedWorkspace] {
+            ws if ws != nil => ws,
+            _ => return false,
+        };
+        let frontmost: id = msg_send![workspace, frontmostApplication];
+        if frontmost == nil {
+            return false;
+        }
+        let bundle_id: id = msg_send![frontmost, bundleIdentifier];
+        if bundle_id == nil {
+            return false;
+        }
+        let bundle_str: String = {
+            let cf = CFString::wrap_under_create_rule(bundle_id as *const _);
+            cf.to_string()
+        };
+
+        // Exact matches for well-known terminal apps.
+        const TERMINAL_BUNDLES: &[&str] = &[
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "com.github.wez.wezterm",
+            "com.neovide.neovide",
+            "com.microsoft.VSCode",
+            "com.microsoft.VSCodeInsiders",
+            "com.todesktop.230313mzl4w4u92", // Tabby
+            "com.electron.tabsvsta",         // Tabby (alt)
+        ];
+
+        if TERMINAL_BUNDLES.contains(&bundle_str.as_str()) {
+            return true;
+        }
+        // Prefix match: many Electron-based terminals use "com.todesktop.*"
+        bundle_str.starts_with("com.todesktop.")
+    }
+}
+
+/// Simulate undo for the third-party ASR engine.
+///
+/// Unlike the built-in engines, the third-party engine's recognized text is
+/// injected directly by an external input method (豆包 / 搜狗 / 微信输入法),
+/// so the PC never knows how many characters were inserted — the
+/// `LAST_INJECTED_CHAR_COUNT` counter is always 0 and the regular
+/// `simulate_undo()` is a no-op.
+///
+/// Instead we:
+///   - non-terminal apps → Cmd+Z (most editors / chat apps treat the input
+///     method's commit as one undoable unit, so this clears the whole phrase);
+///   - terminal apps     → a single Backspace (Cmd+Z would SIGTSTP the shell;
+///     one Backspace per tap lets the user delete character-by-character).
+pub fn simulate_third_party_undo() {
+    let source = match new_event_source() {
+        Some(s) => s,
+        None => return,
+    };
+
+    if is_foreground_terminal() {
+        // Backspace/Delete keycode = 51 on macOS. One keystroke per tap.
+        unsafe {
+            if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 51, true) {
+                event.post(CGEventTapLocation::HID);
+            }
+            if let Ok(event) = CGEvent::new_keyboard_event(source, 51, false) {
+                event.post(CGEventTapLocation::HID);
+            }
+        }
+        info!("Third-party undo: terminal detected, sent one Backspace");
+        return;
+    }
+
+    // Cmd+Z. macOS keycodes: Cmd = 55, Z = 6.
+    unsafe {
+        if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 55, true) {
+            event.post(CGEventTapLocation::HID);
+        }
+        if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 6, true) {
+            event.set_flags(CGEventFlags::CGEventFlagCommand);
+            event.post(CGEventTapLocation::HID);
+        }
+        if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 6, false) {
+            event.set_flags(CGEventFlags::CGEventFlagCommand);
+            event.post(CGEventTapLocation::HID);
+        }
+        if let Ok(event) = CGEvent::new_keyboard_event(source, 55, false) {
+            event.post(CGEventTapLocation::HID);
+        }
+    }
+    info!("Third-party undo: sent Cmd+Z");
+}
+
 // ---------------------------------------------------------------------------
 // Apple Speech Recognition
 // ---------------------------------------------------------------------------
