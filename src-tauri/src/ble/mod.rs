@@ -325,32 +325,48 @@ impl BleManager {
             .await
             .map_err(|e| format!("Failed to create BLE peripheral: {}", e))?;
 
-        // Wait for BLE to power on
+        // Wait for Bluetooth to power on. We deliberately do NOT give up after a few
+        // seconds: on a flapping Mac the radio may be in an off-phase at launch, and the
+        // old 5s-timeout behaviour left BLE dead forever with no retry (the bug we're
+        // fixing). Keep watching until BT comes on or BLE is shut down.
         info!("[BLE] Waiting for Bluetooth to power on...");
-        let mut powered = false;
-        for _ in 0..50 {
-            // ~5 seconds timeout
-            match peripheral.is_powered().await {
-                Ok(true) => {
-                    powered = true;
-                    break;
+        Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
+        let mut wait_checks: u32 = 0;
+        loop {
+            // Stay responsive to Shutdown while we wait for the radio.
+            match cmd_rx.try_recv() {
+                Ok(BleCmd::Shutdown) => {
+                    info!("[BLE] Shutdown while waiting for Bluetooth");
+                    Self::update_ble_state(&state_store, &app_handle, BleState::Uninitialized);
+                    return Ok(());
                 }
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    info!("[BLE] Command channel closed while waiting for Bluetooth");
+                    return Ok(());
+                }
+                _ => {}
+            }
+            match peripheral.is_powered().await {
+                Ok(true) => break,
                 Ok(false) => {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+                    wait_checks = wait_checks.saturating_add(1);
+                    if wait_checks % 20 == 0 {
+                        info!(
+                            "[BLE] Bluetooth still off after {} checks (~{}s); keeping watch...",
+                            wait_checks,
+                            wait_checks / 4
+                        );
+                    }
+                    tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
                 }
                 Err(e) => {
-                    warn!("[BLE] Power check error: {}", e);
-                    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+                    warn!("[BLE] Power check error: {}; retrying...", e);
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
                 }
             }
         }
 
-        if !powered {
-            Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
-            return Err("Bluetooth is not available or powered off".to_string());
-        }
-
-        info!("[BLE] Bluetooth powered on");
+        info!("[BLE] Bluetooth powered on (after {} checks)", wait_checks);
         Self::update_ble_state(&state_store, &app_handle, BleState::Advertising);
 
         // Add VoiceMind GATT service
@@ -382,6 +398,25 @@ impl BleManager {
         let mut paired_device_name: Option<String> = None;
         let mut device_secret_key: Option<String> = None;
         let mut ble_conn_created = false;
+
+        // --- Power-state recovery (fix for macOS Bluetooth power-state flapping) ---
+        // The system BT power state can oscillate poweredOff<->poweredOn — a known
+        // macOS instability (aggravated by many paired devices + Continuity/Find My).
+        // The old code only reacted to powered=false and NEVER recovered when power
+        // returned, so the app got stuck in `Unavailable` forever while Bluetooth was
+        // actually back on, holding a stale CBPeripheralManager. We now re-advertise on
+        // recovery and tear down cleanly on power loss, debounced so we don't thrash.
+        //
+        // Note: the vendored ble-peripheral-rust wraps a single process-wide
+        // CBPeripheralManager (OnceCell), and a second Peripheral::new() is broken, so
+        // we MUST reuse this one Peripheral — recovery = re-advertise, not recreate.
+        let mut power_on = true; // verified powered=true just above
+        let mut last_readvertise: Option<std::time::Instant> = None;
+        let mut flap_count: u32 = 0;
+        let mut flap_window_start = std::time::Instant::now();
+        const READVERTISE_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+        const FLAP_WARN_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+        const FLAP_WARN_THRESHOLD: u32 = 8;
 
         // Event loop
         loop {
@@ -427,8 +462,101 @@ impl BleManager {
                     match event {
                         Some(PeripheralEvent::StateUpdate { is_powered }) => {
                             info!("[BLE] State update: powered={}", is_powered);
-                            if !is_powered {
-                                Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
+
+                            // Flap-rate diagnostics: count transitions per window and warn
+                            // when the BT subsystem is visibly unstable.
+                            flap_count = flap_count.saturating_add(1);
+                            if flap_window_start.elapsed() >= FLAP_WARN_WINDOW {
+                                if flap_count >= FLAP_WARN_THRESHOLD {
+                                    warn!(
+                                        "[BLE] Bluetooth power state changed {} times in {:?} — \
+                                         macOS BT subsystem is unstable (known Apple Silicon issue). \
+                                         App keeps auto-recovering.",
+                                        flap_count, FLAP_WARN_WINDOW
+                                    );
+                                }
+                                flap_count = 0;
+                                flap_window_start = std::time::Instant::now();
+                            }
+
+                            if is_powered {
+                                if !power_on {
+                                    // Bluetooth power restored after being off — recover.
+                                    power_on = true;
+                                    info!("[BLE] Bluetooth power restored");
+                                    // Debounce: don't re-advertise more often than
+                                    // READVERTISE_MIN_INTERVAL, so a flapping radio doesn't
+                                    // make us hammer startAdvertising.
+                                    let should_readvertise = last_readvertise
+                                        .map(|t| t.elapsed() >= READVERTISE_MIN_INTERVAL)
+                                        .unwrap_or(true);
+                                    if should_readvertise {
+                                        last_readvertise = Some(std::time::Instant::now());
+                                        let service_uuid = Uuid::from_string(VM_SERVICE_UUID);
+                                        // The GATT service stays registered on the singleton
+                                        // CBPeripheralManager across power cycles, so we only
+                                        // resume advertising — re-adding would error as a duplicate.
+                                        match peripheral
+                                            .start_advertising("VoiceMind", &[service_uuid])
+                                            .await
+                                        {
+                                            Ok(_) => info!("[BLE] Re-advertising after power recovery"),
+                                            Err(e) => warn!(
+                                                "[BLE] Re-advertise after recovery returned: {} \
+                                                 (usually harmless — 'already in progress' or 5s timeout)",
+                                                e
+                                            ),
+                                        }
+                                        Self::update_ble_state(
+                                            &state_store,
+                                            &app_handle,
+                                            BleState::Advertising,
+                                        );
+                                    } else {
+                                        info!("[BLE] Skipping re-advertise to debounce power flapping");
+                                    }
+                                }
+                                // else: already powered on, nothing to do.
+                            } else if power_on {
+                                // Bluetooth power went off — pause and tear down live state so
+                                // we don't feed a dead ASR pipeline or leave the frontend showing
+                                // "connected". Recovery happens automatically on the next powered=true.
+                                power_on = false;
+                                info!(
+                                    "[BLE] Bluetooth power off — pausing BLE; will recover \
+                                     automatically when power returns"
+                                );
+                                if audio_session_active {
+                                    let sess = audio_session_id.take();
+                                    if let (Some(ref cm), Some(ref dev_id), Some(session_id)) =
+                                        (&conn_mgr, paired_device_id.as_ref(), sess)
+                                    {
+                                        let ble_conn_id = format!("ble-{}", dev_id);
+                                        let cm_guard = cm.lock().await;
+                                        let _ = cm_guard
+                                            .process_ble_audio_end(&ble_conn_id, session_id)
+                                            .await;
+                                    }
+                                    audio_session_active = false;
+                                }
+                                let was_connected = connected_client.take().is_some();
+                                Self::update_ble_state(
+                                    &state_store,
+                                    &app_handle,
+                                    BleState::Unavailable,
+                                );
+                                if was_connected {
+                                    Self::emit_to(
+                                        &app_handle,
+                                        "connection-changed",
+                                        &ConnectionChangedEvent {
+                                            connected: false,
+                                            device_name: None,
+                                            device_id: None,
+                                            transport: Some("ble".into()),
+                                        },
+                                    );
+                                }
                             }
                         }
 
