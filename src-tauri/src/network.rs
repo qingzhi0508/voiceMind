@@ -208,6 +208,46 @@ fn cleanup_third_party_session(conn: &mut Connection, reason: &str) {
     release_third_party_default_input_guard(conn.third_party_default_input_guard.take());
 }
 
+/// Release all per-connection resources: the third-party shortcut hold (which
+/// would otherwise leave a modifier key stuck system-wide), ASR background
+/// tasks, and the engine-usage active-session counter.
+///
+/// Called on every path that tears a connection down — the normal socket-close
+/// path in `handle_connection` AND the reconnection path in
+/// `promote_authenticated_connection` (which evicts a stale connection for the
+/// same device). Skipping this on the reconnection path leaks the third-party
+/// shortcut hold (stuck modifier → every subsequent keystroke arrives
+/// combined with that ghost modifier), leaks ASR background tasks, and leaks
+/// the active-sessions counter (blocking idle engine reaping).
+fn release_connection_resources(
+    conn: &mut Connection,
+    engine_usage: &crate::engine_usage::EngineUsageState,
+) {
+    cleanup_third_party_session(conn, "connection replaced");
+    if let Some(handle) = conn.qwen3_vad_poll_task.take() {
+        handle.abort();
+    }
+    if let Some(onnx_state) = conn.qwen3_onnx_state.take() {
+        onnx_state.cancel_token.cancel();
+        if let Some(h) = onnx_state.interval_handle {
+            h.abort();
+        }
+    }
+    if let Some(old_vad) = conn.qwen3_vad.take() {
+        for task in old_vad.pending_tasks {
+            task.abort();
+        }
+    }
+    if let Some(old_cloud) = conn.streaming_cloud_asr.take() {
+        drop(old_cloud);
+    }
+    // Balance begin_session from handle_audio_start so the active-sessions
+    // counter can't leak and block idle-reaping.
+    if let Some(eng) = conn.session_asr_engine.take() {
+        engine_usage.end_session(&eng);
+    }
+}
+
 const HEARTBEAT_INTERVAL_SECS: u64 = 30;
 const AUDIO_STREAM_IDLE_TIMEOUT_SECS: u64 = 3;
 
@@ -1116,25 +1156,7 @@ async fn handle_connection(
     if let Some(conn) = disconnected {
         info!("Connection {} closed", conn.id);
         let mut conn = conn;
-        cleanup_third_party_session(&mut conn, "connection closed");
-        // Balance begin_session: if a heavy-engine session was in flight when the
-        // socket dropped, decrement so active_sessions can't leak (a leak would
-        // block the reaper from ever unloading). No mark_used — transcription
-        // didn't complete via this path.
-        if let Some(eng) = &conn.session_asr_engine {
-            engine_usage.end_session(eng);
-        }
-        // Abort Qwen3 VAD poll task if running
-        if let Some(handle) = conn.qwen3_vad_poll_task {
-            handle.abort();
-        }
-        // Cancel ONNX streaming interval if running
-        if let Some(onnx_state) = conn.qwen3_onnx_state {
-            onnx_state.cancel_token.cancel();
-            if let Some(h) = onnx_state.interval_handle {
-                h.abort();
-            }
-        }
+        release_connection_resources(&mut conn, engine_usage);
         if matches!(conn.state, ConnectionState::Listening) {
             if let Some(session_id) = conn.current_session_id.clone() {
                 let emitter = event_emitter.lock().await;
@@ -1263,6 +1285,7 @@ async fn process_message(
             event_emitter,
             asr_provider,
             settings_store,
+            engine_usage,
         )
         .await?;
     }
@@ -1388,6 +1411,7 @@ async fn hydrate_existing_paired_connection(
     event_emitter: &Arc<Mutex<EventEmitter>>,
     asr_provider: &Arc<Mutex<Option<crate::asr::VolcengineProvider>>>,
     settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> Result<(), String> {
     let device_id = envelope.device_id.clone();
     info!(
@@ -1436,6 +1460,7 @@ async fn hydrate_existing_paired_connection(
             device_name.clone(),
             secret,
             connections,
+            engine_usage,
         )
         .await;
 
@@ -1530,6 +1555,7 @@ async fn hydrate_existing_paired_connection(
         device_name.clone(),
         secret,
         connections,
+        engine_usage,
     )
     .await;
 
@@ -1560,6 +1586,7 @@ async fn promote_authenticated_connection(
     device_name: Option<String>,
     secret: String,
     connections: &Arc<RwLock<HashMap<String, Connection>>>,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
 ) -> bool {
     let mut just_promoted = false;
 
@@ -1578,7 +1605,14 @@ async fn promote_authenticated_connection(
             "Removing stale connection {} for reconnected device {}",
             stale_id, device_id
         );
-        conns.remove(stale_id);
+        // The stale connection's read_loop will eventually error out, but by
+        // then `conns.remove` returns None (we already removed it here) and its
+        // teardown is skipped. Release resources now so the third-party
+        // shortcut hold, ASR background tasks, and engine-usage counter don't
+        // leak across the reconnection.
+        if let Some(mut stale) = conns.remove(stale_id) {
+            release_connection_resources(&mut stale, engine_usage);
+        }
     }
 
     if let Some(conn) = conns.get_mut(conn_id) {
