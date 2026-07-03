@@ -1,6 +1,6 @@
 [package]
 name = "voicemind"
-version = "0.6.2"
+version = "0.9.1"
 edition = "2021"
 description = "VoiceMind - iPhone as wireless microphone"
 authors = ["VoiceMind Team"]
