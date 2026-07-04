@@ -72,6 +72,15 @@ echo "    Tag:      $RELEASE_TAG"
 echo "    Repo:     $REPO"
 echo "    Bundle:   $BUNDLE_ROOT"
 
+# Auto-load Mac signing key from the repo if not already in the environment.
+# Lets `npm run release:github:mac` work without manually exporting the key.
+# See keys/README.md.
+if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -z "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" && -f "$REPO_ROOT/keys/macos/voicemind-updater.key" ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$(cat "$REPO_ROOT/keys/macos/voicemind-updater.key")"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+  echo "    Loaded signing key from keys/macos/voicemind-updater.key"
+fi
+
 # ============================================================
 # Build
 # ============================================================

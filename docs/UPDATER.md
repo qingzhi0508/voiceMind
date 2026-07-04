@@ -139,7 +139,7 @@ npm run release:github -- --SkipBuild
 
 ## macOS 发布流程
 
-macOS 用**独立的签名密钥**：公钥在 `src-tauri/tauri.macos.conf.json`，私钥在 Mac 本机 `~/.tauri/voicemind-updater.key`。发布脚本是 `scripts/publish-github-release.sh`，命令 `npm run release:github:mac`。前置：`gh` 已登录（`gh auth login`）。
+macOS 用**独立的签名密钥**：公钥在 `src-tauri/tauri.macos.conf.json`（也存于 `keys/macos/voicemind-updater.pub`），私钥在**仓库内** `keys/macos/voicemind-updater.key`（详见 `keys/README.md`）。发布脚本是 `scripts/publish-github-release.sh`，命令 `npm run release:github:mac` —— 脚本会**自动从仓库加载私钥**（无需手动 `export TAURI_SIGNING_PRIVATE_KEY`）。前置：`gh` 已登录（`gh auth login`）。
 
 ### Step 1: 停掉占用 target 的进程
 
@@ -168,7 +168,7 @@ git push
 ### Step 5: 编译（签名）
 
 ```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY="$(cat keys/macos/voicemind-updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npm run tauri build
 ```
