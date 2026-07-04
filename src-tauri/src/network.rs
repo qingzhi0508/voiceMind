@@ -464,6 +464,10 @@ pub struct AudioStartPayload {
     pub sample_rate: u32,
     pub channels: u32,
     pub format: String,
+    /// 是否延迟注入：true 时识别完成后不自动注入到光标，只存记录并回传。
+    /// 旧版 iOS 不发此字段时默认 false（向后兼容）。
+    #[serde(default)]
+    pub defer_injection: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -530,6 +534,9 @@ pub struct Connection {
     /// for the two heavy local engines: "sensevoice" / "qwen3_onnx"). Drives
     /// balanced begin/end session-counting for idle-reaping. None for other engines.
     pub session_asr_engine: Option<String>,
+    /// 是否延迟注入（来自 audioStart payload）。true 时识别完不自动注入光标。
+    /// BLE 隐式 audioStart 走 process_ble_audio_start 时默认 false。
+    pub defer_injection: bool,
 }
 
 pub struct ConnectionManager {
@@ -762,6 +769,7 @@ impl ConnectionManager {
                     name: conn.device_name.clone(),
                     device_id: conn.device_id.clone(),
                     transport: Some("wifi".into()),
+                    listening: Some(matches!(conn.state, ConnectionState::Listening)),
                 })
             } else {
                 None
@@ -769,6 +777,24 @@ impl ConnectionManager {
         });
         info!("get_connected_device result: {:?}", result);
         result
+    }
+
+    /// Returns whether any pseudo-connection for the given transport is
+    /// currently in the `Listening` state. Used by `get_connection_status`
+    /// to surface a `listening` field for polling-based self-heal on the
+    /// frontend. `transport = "ble"` matches connection ids starting with
+    /// `ble-`; anything else matches non-`ble-` (TCP) connections.
+    pub async fn get_listening_for_transport(&self, transport: &str) -> Option<bool> {
+        let connections = self.connections.read().await;
+        let listening = connections.values().any(|conn| {
+            let matches_transport = if transport == "ble" {
+                conn.id.starts_with("ble-")
+            } else {
+                !conn.id.starts_with("ble-")
+            };
+            matches_transport && matches!(conn.state, ConnectionState::Listening)
+        });
+        Some(listening)
     }
 
     pub async fn start_listening(&self) -> Result<String, String> {
@@ -882,7 +908,7 @@ impl ConnectionManager {
         conns.insert(
             conn_id.clone(),
             Connection {
-                id: conn_id,
+                id: conn_id.clone(),
                 device_id: Some(device_id),
                 device_name: Some(device_name),
                 state: ConnectionState::Paired,
@@ -903,12 +929,27 @@ impl ConnectionManager {
                 audio_sample_rate: 16000,
                 audio_channels: 1,
                 session_asr_engine: None,
+                defer_injection: false,
             },
         );
         drop(conns); // 先释放 connections 写锁，预热只锁 settings
         if let Some(ss) = self.settings_store.as_ref() {
             prewarm_virtual_mic_if_third_party(ss).await;
         }
+
+        // Spawn an audio-stream watchdog for the BLE pseudo-connection, mirroring
+        // the TCP path in `handle_connection`. Without this, a lost/late audioEnd
+        // frame on the BLE transport leaves the session stuck in `Listening`
+        // forever — the frontend keeps showing "正在发送语音" because no
+        // `listening-stopped` event is ever emitted. The watchdog forces the
+        // session to end after AUDIO_STREAM_IDLE_TIMEOUT_SECS of audio silence.
+        let watchdog_connections = self.connections.clone();
+        let watchdog_conn_id = conn_id.clone();
+        let watchdog_emitter = self.event_emitter.clone();
+        tokio::spawn(async move {
+            audio_stream_watchdog_loop(watchdog_conn_id, watchdog_connections, watchdog_emitter)
+                .await;
+        });
         Ok(())
     }
 
@@ -927,6 +968,16 @@ impl ConnectionManager {
                 if let Some(handle) = onnx_state.interval_handle {
                     handle.abort();
                 }
+            }
+            // If a listening session was active, tell the frontend to clear
+            // "正在发送语音". Without this the UI stays stuck after a BLE drop.
+            if matches!(conn.state, ConnectionState::Listening) {
+                let session_id = conn
+                    .current_session_id
+                    .clone()
+                    .unwrap_or_else(|| format!("{}-disconnected", conn.id));
+                let emitter = self.event_emitter.lock().await;
+                emitter.emit_listening_stopped(session_id);
             }
         }
     }
@@ -1013,6 +1064,7 @@ impl ConnectionManager {
             sample_rate,
             channels,
             format: "pcm16".to_string(),
+            defer_injection: false,
         };
         let envelope = local_envelope(MessageType::AudioStart, payload)?;
         self.process_ble_message(conn_id, envelope).await
@@ -1109,6 +1161,7 @@ async fn handle_connection(
                 audio_sample_rate: 16000,
                 audio_channels: 1,
                 session_asr_engine: None,
+                defer_injection: false,
             },
         );
     }
@@ -2463,6 +2516,13 @@ async fn handle_audio_start(
 
         conn.state = ConnectionState::Listening;
         conn.current_session_id = Some(payload.session_id.clone());
+        conn.defer_injection = payload.defer_injection;
+        if payload.defer_injection {
+            info!(
+                "defer_injection enabled for session {} (识别完不自动注入)",
+                payload.session_id
+            );
+        }
         // Track usage for idle-reaping of heavy local engines: begin session +
         // snapshot the engine so handle_audio_end / disconnect can balance it.
         if asr_engine == "sensevoice" || asr_engine == "qwen3_onnx" {
@@ -2795,9 +2855,22 @@ async fn handle_audio_end(
         third_party_shortcut_mode,
         mut third_party_default_input_guard,
         session_asr_engine,
+        defer_injection,
     ) = {
         let mut conns = connections.write().await;
-        let conn = conns.get_mut(conn_id).ok_or("Connection not found")?;
+        // If the connection has already been removed (e.g. BLE disconnect ran
+        // `remove_ble_connection` concurrently), we still must emit
+        // `listening-stopped` so the frontend doesn't stay stuck on
+        // "正在发送语音". Fall back to the session_id carried in the payload.
+        let Some(conn) = conns.get_mut(conn_id) else {
+            warn!(
+                "handle_audio_end: connection {} not found; emitting fallback listening-stopped for session {}",
+                conn_id, payload.session_id
+            );
+            let emitter = event_emitter.lock().await;
+            emitter.emit_listening_stopped(payload.session_id.clone());
+            return Ok(());
+        };
         conn.state = ConnectionState::Paired;
         let sid = conn
             .current_session_id
@@ -2813,6 +2886,7 @@ async fn handle_audio_end(
         let tp_mode = conn.third_party_shortcut_mode.take();
         let tp_default_input_guard = conn.third_party_default_input_guard.take();
         let session_asr_engine = conn.session_asr_engine.take();
+        let defer_injection = conn.defer_injection;
         let buf = std::mem::take(&mut conn.audio_buffer);
         let sr = conn.audio_sample_rate;
         let ch = conn.audio_channels;
@@ -2821,7 +2895,7 @@ async fn handle_audio_end(
         let did = conn.device_id.clone();
         (
             buf, sr, ch, dn, sid, sk, did, streaming, vad, poll_task, onnx, tp_keys, tp_mode,
-            tp_default_input_guard, session_asr_engine,
+            tp_default_input_guard, session_asr_engine, defer_injection,
         )
     };
 
@@ -3195,25 +3269,34 @@ async fn handle_audio_end(
     match text_result {
         Ok(ref t) if !t.trim().is_empty() => {
             info!("ASR result: {}", t);
-            // Run injection in spawn_blocking to avoid blocking read_loop
-            // (which must stay responsive to ping/pong heartbeats from iOS)
-            let inject_text = t.clone();
-            let injection_emitter = event_emitter.clone();
-            tokio::task::spawn_blocking(move || {
-                if let Err(error) = crate::injection::inject_text_with_fallback(&inject_text) {
-                    error!("Text injection failed after ASR result: {}", error);
-                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                        handle.block_on(async move {
-                            let emitter = injection_emitter.lock().await;
-                            emitter.emit_error(
-                                "text_injection_failed".to_string(),
-                                format!("文字注入失败: {}", error),
-                                true,
-                            );
-                        });
+            // 延迟注入模式（从"记录"发送的场景）：识别完不自动注入光标，
+            // 只存记录 + emit + 回传结果。用户之后可通过手表手势主动触发。
+            if !defer_injection {
+                // Run injection in spawn_blocking to avoid blocking read_loop
+                // (which must stay responsive to ping/pong heartbeats from iOS)
+                let inject_text = t.clone();
+                let injection_emitter = event_emitter.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Err(error) = crate::injection::inject_text_with_fallback(&inject_text) {
+                        error!("Text injection failed after ASR result: {}", error);
+                        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                            handle.block_on(async move {
+                                let emitter = injection_emitter.lock().await;
+                                emitter.emit_error(
+                                    "text_injection_failed".to_string(),
+                                    format!("文字注入失败: {}", error),
+                                    true,
+                                );
+                            });
+                        }
                     }
-                }
-            });
+                });
+            } else {
+                info!(
+                    "defer_injection: 跳过自动注入，仅存记录并回传结果 (session={})",
+                    session_id
+                );
+            }
             let mut store = history_store.lock().await;
             store.add_with_audio(
                 t.clone(),

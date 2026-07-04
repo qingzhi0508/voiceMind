@@ -1204,6 +1204,14 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         state.deviceName = nextName;
         state.deviceId = s && s.device_id ? s.device_id : null;
         state.transport = (s && s.transport) || null;
+        // Self-heal stuck "正在发送语音": if the backend reports we're no longer
+        // listening but our local state still says we are (a listening-stopped
+        // event was missed — easy on BLE when an audioEnd frame is lost), clear
+        // it. One-directional (true → false) only: never override a real
+        // listening-started event from the event listener.
+        if (state.listening && s && typeof s.listening === "boolean" && !s.listening) {
+          state.listening = false;
+        }
         if (changed) {
           addActivity(next ? "\u8fde\u63a5\u5df2\u5efa\u7acb" : "\u8bbe\u5907\u5df2\u65ad\u5f00", next ? `${nextName || "iPhone"} \u5df2\u8fde\u63a5` : "\u8bbe\u5907\u65ad\u5f00", "connection");
           if (next) {

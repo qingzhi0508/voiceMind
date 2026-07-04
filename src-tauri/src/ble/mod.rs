@@ -536,8 +536,22 @@ impl BleManager {
                                         let _ = cm_guard
                                             .process_ble_audio_end(&ble_conn_id, session_id)
                                             .await;
+                                        // Also drop the pseudo-connection so the
+                                        // watchdog stops monitoring it and any
+                                        // residual Listening state is cleared +
+                                        // listening-stopped emitted.
+                                        cm_guard.remove_ble_connection(&ble_conn_id).await;
                                     }
                                     audio_session_active = false;
+                                } else if let (Some(ref cm), Some(ref dev_id)) =
+                                    (&conn_mgr, paired_device_id.as_ref())
+                                {
+                                    // No active audio session, but a pseudo-connection
+                                    // may still exist (e.g. paired but idle). Remove it
+                                    // so stale Listening state can't survive a power-off.
+                                    let ble_conn_id = format!("ble-{}", dev_id);
+                                    let cm_guard = cm.lock().await;
+                                    cm_guard.remove_ble_connection(&ble_conn_id).await;
                                 }
                                 let was_connected = connected_client.take().is_some();
                                 Self::update_ble_state(
@@ -668,6 +682,8 @@ impl BleManager {
                                     &mut paired_device_name,
                                     &mut device_secret_key,
                                     &mut ble_conn_created,
+                                    &mut audio_session_active,
+                                    &mut audio_session_id,
                                 ).await;
                             } else if request.characteristic == audio_uuid {
                                 Self::handle_audio_write(
@@ -751,6 +767,8 @@ impl BleManager {
         paired_device_name: &mut Option<String>,
         device_secret_key: &mut Option<String>,
         ble_conn_created: &mut bool,
+        audio_session_active: &mut bool,
+        audio_session_id: &mut Option<String>,
     ) {
         info!("[BLE] VM_CTRL write: {} bytes", data.len());
         if let Some(complete) = reassembler.feed(data) {
@@ -921,6 +939,24 @@ impl BleManager {
                         "audioStart" | "audioData" | "audioEnd" => {
                             // Route audio messages through the TCP ASR pipeline
                             let msg_type = env.type_.clone();
+
+                            // audioStart 经 VM_CTRL 显式到达时，记录其 sessionId 到本地
+                            // session 状态，这样后续 VM_AUDIO 的 is_start 帧不会重复建
+                            // session（避免两个 session_id 互相覆盖导致音频帧被丢弃）。
+                            // audioData/audioEnd 帧仍用 audio_session_id 匹配。
+                            if msg_type == "audioStart" {
+                                if let Ok(start_payload) =
+                                    serde_json::from_slice::<crate::network::AudioStartPayload>(&env.payload)
+                                {
+                                    *audio_session_active = true;
+                                    *audio_session_id = Some(start_payload.session_id.clone());
+                                    info!(
+                                        "[BLE] audioStart envelope 建立会话 session_id={} defer_injection={}",
+                                        start_payload.session_id, start_payload.defer_injection
+                                    );
+                                }
+                            }
+
                             if let (Some(ref cm), Some(ref dev_id)) = (conn_mgr, paired_device_id) {
                                 let ble_conn_id = format!("ble-{}", dev_id);
                                 let cm_guard = cm.lock().await;
@@ -1165,7 +1201,21 @@ impl BleManager {
                     frame.channels.max(1) as u32
                 };
 
-                if frame.is_start && *audio_session_active {
+                // VM_AUDIO 的 is_start 帧处理。
+                // 关键协调：iOS 现在会在发音频前先经 VM_CTRL 发 audioStart envelope，
+                // envelope 已经建立了 session（audio_session_active=true，session_id 是
+                // iOS 的 UUID）。VM_AUDIO 的 is_start 帧到达时不应该重复建 session，
+                // 否则两个 session_id 互相覆盖会导致音频帧被当过期 session 丢弃。
+                //
+                // 判断依据：envelope 建的 session_id 不是 "ble-" 开头；
+                // VM_AUDIO 兜底建的才是 "ble-<uuid>"。
+                let session_started_by_envelope = audio_session_id
+                    .as_ref()
+                    .map(|id| !id.starts_with("ble-"))
+                    .unwrap_or(false);
+
+                if frame.is_start && *audio_session_active && !session_started_by_envelope {
+                    // 连续两次录音的旧逻辑：is_start 时已有 VM_AUDIO 兜底建的 session → 关闭旧的再建新的。
                     if let (Some(ref cm), Some(ref conn_id), Some(old_session_id)) =
                         (conn_mgr, ble_conn_id.as_ref(), audio_session_id.take())
                     {
@@ -1176,12 +1226,18 @@ impl BleManager {
                     *audio_session_active = false;
                 }
 
-                if frame.is_start || !*audio_session_active {
+                if frame.is_start && session_started_by_envelope {
+                    // envelope 已建好 session，VM_AUDIO is_start 只标记活跃、不重建。
+                    info!(
+                        "[BLE] VM_AUDIO is_start 复用 envelope 建立的 session {:?}",
+                        audio_session_id
+                    );
+                } else if frame.is_start || !*audio_session_active {
                     *audio_session_active = true;
                     let session_id = format!("ble-{}", Uuid::new_v4());
                     *audio_session_id = Some(session_id.clone());
                     info!(
-                        "[BLE] Audio session started: seq={}, frame_rate={}Hz, frame_ch={}, pcm_rate={}Hz, pcm_ch={}, opus={}",
+                        "[BLE] Audio session started (VM_AUDIO fallback): seq={}, frame_rate={}Hz, frame_ch={}, pcm_rate={}Hz, pcm_ch={}, opus={}",
                         frame.seq,
                         frame.sample_rate,
                         frame.channels,

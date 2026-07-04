@@ -523,6 +523,12 @@ pub struct ConnectionStatus {
     pub device_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<String>,
+    /// True while an audio/ASR session is active on this connection. The
+    /// frontend polls `get_connection_status` every 2s and uses this field to
+    /// self-heal stuck "正在发送语音" state when a `listening-stopped` event
+    /// is missed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listening: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -770,11 +776,18 @@ pub async fn remove_paired_device(state: State<'_, AppState>, id: String) -> Res
 pub async fn get_connection_status(state: State<'_, AppState>) -> Result<Option<ConnectionStatus>, String> {
     // Check BLE connection first — if a BLE device is connected/paired, report that
     if let crate::ble::BleState::Connected { device_name } = state.ble_manager.state() {
+        // Look up the BLE pseudo-connection's real listening state so the
+        // frontend can self-heal a stuck "正在发送语音" via polling.
+        let listening = {
+            let manager = state.connection_manager.lock().await;
+            manager.get_listening_for_transport("ble").await
+        };
         return Ok(Some(ConnectionStatus {
             connected: true,
             name: Some(device_name),
             device_id: None,
             transport: Some("ble".into()),
+            listening,
         }));
     }
     // Fall back to TCP connection manager
