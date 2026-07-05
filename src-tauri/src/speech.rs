@@ -22,6 +22,8 @@ pub struct HistoryRecord {
     pub audio_bytes: Option<usize>,
     #[serde(default)]
     pub audio_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +37,10 @@ pub struct HistoryItem {
     pub audio_sample_rate: Option<u32>,
     pub audio_channels: Option<u32>,
     pub audio_bytes: Option<usize>,
+    #[serde(default)]
     pub audio_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 impl From<HistoryRecord> for HistoryItem {
@@ -51,6 +56,7 @@ impl From<HistoryRecord> for HistoryItem {
             audio_channels: record.audio_channels,
             audio_bytes: record.audio_bytes,
             audio_duration_ms: record.audio_duration_ms,
+            engine: record.engine,
         }
     }
 }
@@ -73,8 +79,8 @@ impl HistoryStore {
         store
     }
 
-    pub fn add(&mut self, text: String, source: String, session_id: Option<String>) {
-        self.add_with_audio(text, source, session_id, None, None, None, None, None);
+    pub fn add(&mut self, text: String, source: String, session_id: Option<String>, engine: Option<String>) {
+        self.add_with_audio(text, source, session_id, None, None, None, None, None, engine);
     }
 
     pub fn add_with_audio(
@@ -87,6 +93,7 @@ impl HistoryStore {
         audio_channels: Option<u32>,
         audio_bytes: Option<usize>,
         audio_duration_ms: Option<u64>,
+        engine: Option<String>,
     ) {
         let now = chrono::Local::now();
         let record = HistoryRecord {
@@ -100,6 +107,7 @@ impl HistoryStore {
             audio_channels,
             audio_bytes,
             audio_duration_ms,
+            engine,
         };
 
         // Keep only last 1000 records

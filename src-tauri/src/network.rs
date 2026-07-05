@@ -1869,6 +1869,7 @@ async fn handle_result(
             payload.text.clone(),
             device_name.clone().unwrap_or_else(|| "iOS".to_string()),
             Some(payload.session_id.clone()),
+            None,
         );
     }
 
@@ -1921,6 +1922,7 @@ async fn handle_text_message(
             payload.text.clone(),
             device_name.clone().unwrap_or_else(|| "iOS".to_string()),
             Some(payload.session_id.clone()),
+            None,
         );
     }
 
@@ -2983,6 +2985,7 @@ async fn handle_audio_end(
             Some(channels),
             history_audio_bytes,
             audio_duration_ms,
+            Some(asr_engine.clone()),
         );
 
         info!(
@@ -3307,6 +3310,7 @@ async fn handle_audio_end(
                 Some(channels),
                 history_audio_bytes,
                 audio_duration_ms,
+                Some(asr_engine.clone()),
             );
             let emitter = event_emitter.lock().await;
             emitter.emit_recognition_result(
@@ -3351,6 +3355,7 @@ async fn handle_audio_end(
                     Some(channels),
                     history_audio_bytes,
                     audio_duration_ms,
+                    Some(asr_engine.clone()),
                 );
             }
         }
@@ -3368,6 +3373,7 @@ async fn handle_audio_end(
                     Some(channels),
                     history_audio_bytes,
                     audio_duration_ms,
+                    Some(asr_engine.clone()),
                 );
             }
         }
