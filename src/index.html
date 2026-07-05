@@ -38,6 +38,7 @@
         <div class="nav primary">
           <button class="nav-item active" data-page="home"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>首页</span></button>
           <button class="nav-item" data-page="records"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span><span>记录</span></button>
+          <button class="nav-item" data-page="stats"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg></span><span>使用统计</span></button>
           <button class="nav-item" data-page="speech"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><span>语音</span></button>
           <button class="nav-item" data-page="permissions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span>权限</span></button>
         </div>
@@ -470,6 +471,38 @@
               </div>
 
             </div>
+          </div>
+        </section>
+
+        <!-- STATS -->
+        <section id="stats" class="page">
+          <div class="head"><div><h2>使用统计</h2><p>语音识别使用情况统计</p></div></div>
+          <div class="records-toolbar stats-toolbar">
+            <span class="stats-range-label">时间范围</span>
+            <div class="seg-picker" id="stats-range-picker">
+              <button type="button" class="seg" data-range="today">今天</button>
+              <button type="button" class="seg active" data-range="7d">7 天</button>
+              <button type="button" class="seg" data-range="30d">30 天</button>
+              <button type="button" class="seg" data-range="all">全部</button>
+            </div>
+          </div>
+          <div class="stat-grid">
+            <div class="card stat-card"><div class="stat-icon">⏱</div><div class="stat-label" data-i18n="stats.duration">总时长</div><div class="stat-value" id="stat-duration">0</div></div>
+            <div class="card stat-card"><div class="stat-icon">🎤</div><div class="stat-label" data-i18n="stats.chars">总字数</div><div class="stat-value" id="stat-chars">0</div></div>
+            <div class="card stat-card"><div class="stat-icon">🔢</div><div class="stat-label" data-i18n="stats.count">次数</div><div class="stat-value" id="stat-count">0</div></div>
+            <div class="card stat-card"><div class="stat-icon">⚡</div><div class="stat-label" data-i18n="stats.wpmLabel">平均语速</div><div class="stat-value" id="stat-wpm">—</div></div>
+          </div>
+          <div id="stats-empty" class="card stats-empty" hidden>
+            <div class="stats-empty-icon">👋</div>
+            <div class="stats-empty-text">所选时间范围内暂无识别记录。开始用手机录音，统计会出现在这里。</div>
+          </div>
+          <div id="stats-trend-card" class="card stats-chart-card">
+            <h3 data-i18n="stats.trend">每日识别趋势</h3>
+            <div class="stats-chart-wrap"><canvas id="stats-trend-chart"></canvas></div>
+          </div>
+          <div id="stats-engine-card" class="card">
+            <h3 data-i18n="stats.engineBreakdown">引擎占比</h3>
+            <div id="stats-engine-list" class="engine-bars"></div>
           </div>
         </section>
 
