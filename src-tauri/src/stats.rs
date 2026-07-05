@@ -245,6 +245,18 @@ mod tests {
     }
 
     #[test]
+    fn range_boundary_inclusive() {
+        // days_ago(6) is the oldest day in a 7-day window (today-6 ..= today); must be included
+        let edge = item("edge", &days_ago(6), None, Some("cloud"));
+        let s = compute_usage_stats(&[edge], StatsRange::Days7);
+        assert_eq!(s.totals.count, 1);
+        // days_ago(7) is just outside the 7-day window; must be excluded
+        let outside = item("out", &days_ago(7), None, Some("cloud"));
+        let s2 = compute_usage_stats(&[outside], StatsRange::Days7);
+        assert_eq!(s2.totals.count, 0);
+    }
+
+    #[test]
     fn engine_grouping_and_sort() {
         let items = vec![
             item("a", &today_str(), None, Some("cloud")),
