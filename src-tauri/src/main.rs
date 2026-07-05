@@ -19,6 +19,7 @@ mod shortcut_recorder;
 #[cfg(not(windows))]
 mod shortcut_recorder_macos;
 mod speech;
+mod stats;
 mod vad;
 mod virtual_mic;
 
