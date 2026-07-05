@@ -390,7 +390,7 @@ const messages = {
     "stats.durationHM": "{h}h {m}m",
     "stats.durationM": "{m}m",
     "stats.durationS": "{s}s",
-    "stats.charsWan": "{v}0k",
+    "stats.charsWan": "{v}k",
     "stats.charsQian": "{v}k",
     "stats.wpm": "{v} wpm",
     "stats.empty": "No recognition records in this range yet. Record from your phone and stats will appear here.",
