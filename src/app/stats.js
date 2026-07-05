@@ -6,6 +6,7 @@ import Chart from "chart.js/auto";
 
 let currentRange = "7d";
 let trendChart = null;
+let statsReqId = 0;
 
 const ENGINE_LABEL_KEYS = {
   sensevoice: "stats.engine.sensevoice",
@@ -51,6 +52,7 @@ function fmtChars(n) {
 
 export async function loadStats(range) {
   if (range) currentRange = range;
+  const mine = ++statsReqId;
   let stats;
   try {
     stats = await invoke("get_usage_stats", { range: currentRange });
@@ -58,6 +60,7 @@ export async function loadStats(range) {
     console.error("[stats] load failed:", e);
     return;
   }
+  if (mine !== statsReqId) return; // a newer request superseded this one
   renderCards(stats);
   renderEngine(stats);
   renderChart(stats);
