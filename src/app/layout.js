@@ -32,7 +32,7 @@ export function initSpeechAsrLayout() {
   }
 }
 
-export function showPage(id, { onRecordsPage, onPermissionsPage } = {}) {
+export function showPage(id, { onRecordsPage, onPermissionsPage, onStatsPage } = {}) {
   state.page = id;
   pages.forEach(page => page.classList.toggle("active", page.id === id));
   navItems.forEach(item => item.classList.toggle("active", item.dataset.page === id));
@@ -40,6 +40,7 @@ export function showPage(id, { onRecordsPage, onPermissionsPage } = {}) {
   closeEngineConfig();
   if (id === "records" && onRecordsPage) onRecordsPage();
   if (id === "permissions" && onPermissionsPage) onPermissionsPage();
+  if (id === "stats" && onStatsPage) onStatsPage();
 }
 
 export function bindNavigation(options = {}) {

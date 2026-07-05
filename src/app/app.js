@@ -4,6 +4,7 @@ import { invoke, listenApi } from "./tauri.js";
 import { pairedName, connLabel, summary, escHtml, friendlyDevice } from "./helpers.js";
 import { applyTheme, applyAccent } from "./theme.js";
 import { initSpeechAsrLayout, bindNavigation, bindSegmentedPickers, closeEngineConfig } from "./layout.js";
+import { initStats, loadStats, rerenderStatsIfVisible } from "./stats.js";
 import { applyI18n, getLanguage, setLanguage, t } from "./i18n.js";
 import { check as checkForAppUpdate } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -86,9 +87,13 @@ try {
   bindNavigation({
     onRecordsPage: () => refreshHistory(),
     onPermissionsPage: () => { checkAccessibilityPermission(); checkThirdPartyDriverStatus(); },
+    onStatsPage: () => loadStats(),
   });
   console.log("[VM] bindNavigation OK");
 } catch(e) { console.error("[VM] bindNavigation error:", e); }
+
+try { initStats(); console.log("[VM] initStats OK"); }
+catch(e) { console.error("[VM] initStats error:", e); }
 bindSegmentedPickers({
   onDataFilterChange: filter => {
     state.dataFilter = filter;
@@ -108,6 +113,7 @@ bindSegmentedPickers({
     renderThirdPartyDriverStatus();
     if (typeof renderSensevoiceCard === "function") renderSensevoiceCard();
     renderUpdateResult(state.updateInfo ? "available" : "idle");
+    rerenderStatsIfVisible();
   },
 });
 
