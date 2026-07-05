@@ -591,6 +591,7 @@ fn main() {
             commands::remove_paired_device,
             commands::get_connection_status,
             commands::get_history,
+            commands::get_usage_stats,
             commands::clear_history,
             commands::delete_history_item,
             commands::update_history_text,

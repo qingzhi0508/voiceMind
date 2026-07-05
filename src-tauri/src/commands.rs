@@ -802,6 +802,17 @@ pub async fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryItem>,
 }
 
 #[tauri::command]
+pub async fn get_usage_stats(
+    state: State<'_, AppState>,
+    range: String,
+) -> Result<crate::stats::UsageStats, String> {
+    let range = crate::stats::parse_range(&range)?;
+    let store = state.history_store.lock().await;
+    let items = store.get_all();
+    Ok(crate::stats::compute_usage_stats(&items, range))
+}
+
+#[tauri::command]
 pub async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     let mut store = state.history_store.lock().await;
     store.clear();
