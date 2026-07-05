@@ -1,0 +1,39 @@
+/* ===== Usage Stats ===== */
+.stats-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.stats-range-label { font-size: 13px; opacity: 0.7; }
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (max-width: 760px) {
+  .stat-grid { grid-template-columns: repeat(2, 1fr); }
+}
+.stat-card { padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+.stat-icon { font-size: 18px; }
+.stat-label { font-size: 12px; opacity: 0.65; }
+.stat-value { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+
+.stats-empty { text-align: center; padding: 32px 16px; }
+.stats-empty-icon { font-size: 28px; margin-bottom: 8px; }
+.stats-empty-text { opacity: 0.7; font-size: 13px; }
+
+.stats-chart-card { padding: 16px; }
+.stats-chart-card h3 { margin: 0 0 12px 0; font-size: 14px; font-weight: 600; }
+.stats-chart-wrap { position: relative; height: 200px; }
+
+.engine-bars { display: flex; flex-direction: column; gap: 10px; }
+.engine-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 44px 52px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.engine-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+.engine-bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); overflow: hidden; }
+.engine-bar-fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width 0.3s ease; }
+.engine-pct { text-align: right; opacity: 0.7; }
+.engine-count { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
