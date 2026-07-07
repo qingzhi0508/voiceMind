@@ -2643,6 +2643,21 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         setTimeout(() => { if (bar) bar.hidden = true; }, 1500);
         await refreshHistory();
       }));
+      // Background re-recognition (third-party engine): a saved record that
+      // was stored with a placeholder "{app} original audio" gets silently
+      // re-recognized by a built-in local engine and its text updated here.
+      // Update the matching record in place + re-render, without a full reload.
+      unlisteners.push(await listen("history-text-updated", event => {
+        const p = event.payload || {};
+        if (!p.id || !p.text) return;
+        const exists = state.history.some(item => item.id === p.id);
+        if (!exists) return;
+        state.history = state.history.map(item => item.id === p.id ? {
+          ...item,
+          text: p.text,
+        } : item);
+        renderHistory();
+      }));
       unlisteners.push(await listen("partial-result", event => {
         const p = event.payload || {};
         if (p.text) {

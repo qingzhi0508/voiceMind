@@ -23,17 +23,3 @@
 .stats-chart-card { padding: 16px; }
 .stats-chart-card h3 { margin: 0 0 12px 0; font-size: 14px; font-weight: 600; }
 .stats-chart-wrap { position: relative; height: 200px; }
-
-.engine-bars { display: flex; flex-direction: column; gap: 10px; }
-.engine-row {
-  display: grid;
-  grid-template-columns: 110px 1fr 44px 52px;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-}
-.engine-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
-.engine-bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); overflow: hidden; }
-.engine-bar-fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width 0.3s ease; }
-.engine-pct { text-align: right; opacity: 0.7; }
-.engine-count { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }

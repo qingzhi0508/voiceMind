@@ -79,8 +79,8 @@ impl HistoryStore {
         store
     }
 
-    pub fn add(&mut self, text: String, source: String, session_id: Option<String>, engine: Option<String>) {
-        self.add_with_audio(text, source, session_id, None, None, None, None, None, engine);
+    pub fn add(&mut self, text: String, source: String, session_id: Option<String>, engine: Option<String>) -> String {
+        self.add_with_audio(text, source, session_id, None, None, None, None, None, engine)
     }
 
     pub fn add_with_audio(
@@ -94,10 +94,11 @@ impl HistoryStore {
         audio_bytes: Option<usize>,
         audio_duration_ms: Option<u64>,
         engine: Option<String>,
-    ) {
+    ) -> String {
         let now = chrono::Local::now();
+        let id = Uuid::new_v4().to_string();
         let record = HistoryRecord {
-            id: Uuid::new_v4().to_string(),
+            id: id.clone(),
             text,
             source,
             timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
@@ -120,6 +121,7 @@ impl HistoryStore {
 
         self.records.push(record);
         self.save();
+        id
     }
 
     pub fn get_all(&self) -> Vec<HistoryItem> {

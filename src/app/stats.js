@@ -1,27 +1,11 @@
 import { invoke } from "./tauri.js";
 import { t, getLanguage } from "./i18n.js";
 import { state } from "./state.js";
-import { escHtml } from "./helpers.js";
 import Chart from "chart.js/auto";
 
 let currentRange = "7d";
 let trendChart = null;
 let statsReqId = 0;
-
-const ENGINE_LABEL_KEYS = {
-  sensevoice: "stats.engine.sensevoice",
-  qwen3_local: "stats.engine.qwen3_local",
-  qwen3_onnx: "stats.engine.qwen3_onnx",
-  cloud: "stats.engine.cloud",
-  local: "stats.engine.local",
-  third_party: "stats.engine.third_party",
-};
-
-function engineLabel(engine) {
-  if (!engine) return t("stats.engine.unknown");
-  const key = ENGINE_LABEL_KEYS[engine];
-  return key ? t(key) : engine;
-}
 
 function accentColor() {
   const v = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
@@ -62,7 +46,6 @@ export async function loadStats(range) {
   }
   if (mine !== statsReqId) return; // a newer request superseded this one
   renderCards(stats);
-  renderEngine(stats);
   renderChart(stats);
   renderEmpty(stats);
 }
@@ -73,18 +56,6 @@ function renderCards(stats) {
   set("stat-chars", fmtChars(stats.totals.chars));
   set("stat-count", String(stats.totals.count));
   set("stat-wpm", stats.totals.avg_wpm == null ? "—" : t("stats.wpm", { v: Math.round(stats.totals.avg_wpm) }));
-}
-
-function renderEngine(stats) {
-  const root = document.getElementById("stats-engine-list");
-  if (!root) return;
-  const total = stats.by_engine.reduce((s, e) => s + e.count, 0);
-  if (stats.by_engine.length === 0) { root.innerHTML = ""; return; }
-  root.innerHTML = stats.by_engine.map(e => {
-    const pct = total > 0 ? Math.round((e.count / total) * 100) : 0;
-    const name = escHtml(engineLabel(e.engine));
-    return `<div class="engine-row"><span class="engine-name">${name}</span><div class="engine-bar"><div class="engine-bar-fill" style="width:${pct}%"></div></div><span class="engine-pct">${pct}%</span><span class="engine-count">${e.count}</span></div>`;
-  }).join("");
 }
 
 function renderChart(stats) {
@@ -112,7 +83,7 @@ function renderEmpty(stats) {
   const hasData = stats.totals.count > 0;
   const empty = document.getElementById("stats-empty");
   if (empty) empty.hidden = hasData;
-  ["stats-trend-card", "stats-engine-card"].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = !hasData; });
+  ["stats-trend-card"].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = !hasData; });
 }
 
 export function initStats() {

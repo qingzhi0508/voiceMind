@@ -1,10 +1,11 @@
 use crate::{asr, AppState, speech::HistoryItem};
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, PhysicalPosition, Position, State};
+use tauri::{Emitter, Manager, PhysicalPosition, Position, State};
 #[cfg(target_os = "macos")]
 use tauri::path::BaseDirectory;
 use std::net::UdpSocket;
 use std::sync::Arc;
+use tokio::sync::Mutex;
 use tracing::info;
 
 #[cfg(windows)]
@@ -1412,7 +1413,7 @@ fn pcm_i16_to_f32(pcm: &[u8]) -> Vec<f32> {
 }
 
 async fn recognize_with_cloud(
-    state: &State<'_, AppState>,
+    asr_provider: &Arc<Mutex<Option<asr::VolcengineProvider>>>,
     pcm_data: &[u8],
     _sample_rate: u32,
     _channels: u32,
@@ -1427,7 +1428,7 @@ async fn recognize_with_cloud(
         }
     });
 
-    let provider_guard = state.asr_provider.lock().await;
+    let provider_guard = asr_provider.lock().await;
     let provider = provider_guard.as_ref()
         .ok_or_else(|| "Cloud ASR not configured. Please configure Volcengine ASR first.".to_string())?;
 
@@ -1537,19 +1538,23 @@ fn cloud_asr_configured(settings: &crate::settings::Settings) -> bool {
 
 /// Pick the first usable engine for history re-recognition, in priority order:
 /// sensevoice → qwen3_onnx → qwen3_local → cloud. Used as a fallback when the
-/// saved engine is unavailable (e.g. "local" on Windows, which is disabled).
+/// saved engine is unavailable (e.g. "local" on Windows, which is disabled),
+/// or when the active engine is "third_party" (live-capture only) and the
+/// saved audio needs a real transcription from a built-in engine.
 fn resolve_history_engine(
-    state: &AppState,
+    sensevoice_engine: &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    qwen3_onnx_engine: &Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>,
+    asr_provider: &Arc<Mutex<Option<asr::VolcengineProvider>>>,
     settings: &crate::settings::Settings,
 ) -> Option<String> {
     // 1. SenseVoice: engine already loaded, or model downloaded (loadable now).
-    if state.sensevoice_engine.lock().unwrap().is_some()
+    if sensevoice_engine.lock().unwrap().is_some()
         || crate::sensevoice::model::is_model_downloaded()
     {
         return Some("sensevoice".to_string());
     }
     // 2. Qwen3-ASR ONNX engine already loaded.
-    if state.qwen3_onnx_engine.lock().unwrap().is_some() {
+    if qwen3_onnx_engine.lock().unwrap().is_some() {
         return Some("qwen3_onnx".to_string());
     }
     // 3. Qwen3-ASR local sidecar model downloaded.
@@ -1558,10 +1563,10 @@ fn resolve_history_engine(
         return Some("qwen3_local".to_string());
     }
     // 4. Cloud ASR fully configured AND provider initialized at runtime.
-    //    recognize_with_cloud pulls a live session from state.asr_provider;
+    //    recognize_with_cloud pulls a live session from asr_provider;
     //    if it was never initialized (no key saved at boot) the call fails.
     if cloud_asr_configured(settings)
-        && state.asr_provider.try_lock().map_or(false, |g| g.is_some())
+        && asr_provider.try_lock().map_or(false, |g| g.is_some())
     {
         return Some("cloud".to_string());
     }
@@ -1628,12 +1633,37 @@ async fn ensure_qwen3_onnx_loaded(
 
 #[tauri::command]
 pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> Result<HistoryAudioRecognitionResult, String> {
+    recognize_history_audio_impl(
+        &state.history_store,
+        &state.settings_store,
+        &state.asr_provider,
+        &state.qwen3_onnx_engine,
+        &state.sensevoice_engine,
+        &state.engine_usage,
+        &id,
+    )
+    .await
+}
+
+/// Shared core of history re-recognition. Takes the engine state as Arc
+/// references so it can be driven either by the `recognize_history_audio`
+/// command (from the frontend) or by the fire-and-forget background task
+/// spawned after a third-party record is saved.
+async fn recognize_history_audio_impl(
+    history_store: &Arc<Mutex<crate::speech::HistoryStore>>,
+    settings_store: &Arc<Mutex<crate::settings::SettingsStore>>,
+    asr_provider: &Arc<Mutex<Option<asr::VolcengineProvider>>>,
+    qwen3_onnx_engine: &Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>,
+    sensevoice_engine: &Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    engine_usage: &Arc<crate::engine_usage::EngineUsageState>,
+    id: &str,
+) -> Result<HistoryAudioRecognitionResult, String> {
     let (audio_path, engine, settings) = {
-        let store = state.history_store.lock().await;
-        let record = store.get(&id).ok_or_else(|| "History record not found".to_string())?;
+        let store = history_store.lock().await;
+        let record = store.get(id).ok_or_else(|| "History record not found".to_string())?;
         let audio_path = record.audio_path.ok_or_else(|| "History record has no audio file".to_string())?;
         drop(store);
-        let settings = state.settings_store.lock().await;
+        let settings = settings_store.lock().await;
         let s = settings.get();
         (audio_path, s.asr_engine.clone(), s)
     };
@@ -1650,7 +1680,7 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
     }
     let needs_fallback = !file_capable.contains(&engine.as_str());
     let resolved = if needs_fallback {
-        match resolve_history_engine(&state, &settings) {
+        match resolve_history_engine(sensevoice_engine, qwen3_onnx_engine, asr_provider, &settings) {
             Some(fallback) => {
                 tracing::info!(
                     "History re-recognition: saved engine '{}' can't transcribe files, falling back to '{}'",
@@ -1676,7 +1706,7 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let pcm_start = find_pcm_start(&audio_data)?;
             let pcm_data = audio_data[pcm_start..].to_vec();
             let wav_info = parse_wav_header(&audio_data)?;
-            recognize_with_cloud(&state, &pcm_data, wav_info.sample_rate, wav_info.channels, &settings).await?
+            recognize_with_cloud(asr_provider, &pcm_data, wav_info.sample_rate, wav_info.channels, &settings).await?
         }
         "qwen3_local" => {
             let audio_data = std::fs::read(&audio_path)
@@ -1694,7 +1724,7 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
         "qwen3_onnx" => {
             // Reload on demand in case the reaper unloaded the idle engine.
             ensure_qwen3_onnx_loaded(
-                state.qwen3_onnx_engine.clone(),
+                qwen3_onnx_engine.clone(),
                 settings.qwen3_asr.model_size.clone(),
             )
             .await?;
@@ -1703,29 +1733,29 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
             let pcm_start = find_pcm_start(&audio_data)?;
             let pcm_data = &audio_data[pcm_start..];
             let wav_info = parse_wav_header(&audio_data)?;
-            let engine_guard = state.qwen3_onnx_engine.lock().unwrap();
+            let engine_guard = qwen3_onnx_engine.lock().unwrap();
             let onnx_engine = engine_guard.as_ref()
                 .ok_or_else(|| "ONNX engine not loaded. Please load it first.".to_string())?;
             let samples = pcm_i16_to_f32(pcm_data);
             let text = onnx_engine.transcribe(&samples, wav_info.sample_rate)?;
-            state.engine_usage.mark_used("qwen3_onnx");
+            engine_usage.mark_used("qwen3_onnx");
             text
         }
         "sensevoice" => {
             // Load the engine on demand if the model exists but the engine was
             // never instantiated (user's active engine may be something else).
-            ensure_sensevoice_loaded(state.sensevoice_engine.clone()).await?;
+            ensure_sensevoice_loaded(sensevoice_engine.clone()).await?;
             let audio_data = std::fs::read(&audio_path)
                 .map_err(|e| format!("Failed to read audio: {}", e))?;
             let pcm_start = find_pcm_start(&audio_data)?;
             let pcm_data = &audio_data[pcm_start..];
             let wav_info = parse_wav_header(&audio_data)?;
-            let engine_guard = state.sensevoice_engine.lock().unwrap();
+            let engine_guard = sensevoice_engine.lock().unwrap();
             let sv_engine = engine_guard.as_ref()
                 .ok_or_else(|| "SenseVoice engine failed to load".to_string())?;
             let samples = pcm_i16_to_f32(pcm_data);
             let text = sv_engine.transcribe(&samples, wav_info.sample_rate)?;
-            state.engine_usage.mark_used("sensevoice");
+            engine_usage.mark_used("sensevoice");
             text
         }
         _ => {
@@ -1737,10 +1767,93 @@ pub async fn recognize_history_audio(state: State<'_, AppState>, id: String) -> 
 
     let text = text.trim().to_string();
     if !text.is_empty() {
-        let mut store = state.history_store.lock().await;
-        store.update_text(&id, text.clone());
+        let mut store = history_store.lock().await;
+        store.update_text(id, text.clone());
     }
     Ok(HistoryAudioRecognitionResult { text, duration_ms: wav.duration_ms, bytes: wav.data_bytes })
+}
+
+/// Background re-recognition for a just-saved third-party history record.
+/// Spawned fire-and-forget after `"{app} original audio"` is stored, so the
+/// saved audio gets a real transcription from a built-in engine without
+/// blocking the live capture path. All errors are logged and swallowed — the
+/// record keeps its placeholder text and the manual "re-recognize" button
+/// remains usable. On success the frontend is notified via the
+/// `history-text-updated` event so the UI refreshes silently.
+pub async fn background_recognize_history_audio(
+    history_store: Arc<Mutex<crate::speech::HistoryStore>>,
+    settings_store: Arc<Mutex<crate::settings::SettingsStore>>,
+    asr_provider: Arc<Mutex<Option<asr::VolcengineProvider>>>,
+    qwen3_onnx_engine: Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>,
+    sensevoice_engine: Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>,
+    engine_usage: Arc<crate::engine_usage::EngineUsageState>,
+    app_handle: Option<tauri::AppHandle>,
+    record_id: String,
+) {
+    // Early-out if the record was deleted before the task ran, or has no audio.
+    {
+        let store = history_store.lock().await;
+        let Some(record) = store.get(&record_id) else {
+            tracing::debug!(
+                "Background re-recognition skipped: record {} no longer exists",
+                record_id
+            );
+            return;
+        };
+        if record.audio_path.is_none() {
+            tracing::debug!(
+                "Background re-recognition skipped: record {} has no audio file",
+                record_id
+            );
+            return;
+        }
+    }
+
+    match recognize_history_audio_impl(
+        &history_store,
+        &settings_store,
+        &asr_provider,
+        &qwen3_onnx_engine,
+        &sensevoice_engine,
+        &engine_usage,
+        &record_id,
+    )
+    .await
+    {
+        Ok(result) if !result.text.is_empty() => {
+            info!(
+                "Background re-recognition completed for record {}: \"{}\"",
+                record_id, result.text
+            );
+            if let Some(handle) = &app_handle {
+                #[derive(Clone, serde::Serialize)]
+                struct HistoryTextUpdated {
+                    id: String,
+                    text: String,
+                }
+                let payload = HistoryTextUpdated {
+                    id: record_id.clone(),
+                    text: result.text,
+                };
+                if let Err(e) = handle.emit("history-text-updated", payload) {
+                    tracing::warn!("Failed to emit history-text-updated: {}", e);
+                }
+            }
+        }
+        Ok(_) => {
+            tracing::info!(
+                "Background re-recognition returned empty text for record {}",
+                record_id
+            );
+        }
+        Err(e) => {
+            tracing::warn!(
+                "Background re-recognition failed for record {}: {}",
+                record_id,
+                e
+            );
+        }
+    }
 }
 
 #[tauri::command]

@@ -69,6 +69,11 @@ impl EventEmitter {
         self.app_handle = Some(handle);
     }
 
+    /// Returns a clone of the stored app handle, if one has been set.
+    pub fn app_handle(&self) -> Option<AppHandle> {
+        self.app_handle.clone()
+    }
+
     fn emit_overlay_state(&self, mode: &str, title: String, text: String) {
         if let Some(ref handle) = self.app_handle {
             let payload = OverlayStateEvent {

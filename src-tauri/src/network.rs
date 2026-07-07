@@ -2823,6 +2823,61 @@ fn save_history_audio_file(
     }
 }
 
+/// Spawn a fire-and-forget background task that re-recognizes a just-saved
+/// history record with a built-in engine (sensevoice → qwen3_onnx →
+/// qwen3_local → cloud). Used after a third-party record is stored with a
+/// placeholder text, so the saved audio gets a real transcription without
+/// blocking the live capture path.
+///
+/// The engine Arcs are passed as `Option` because `ConnectionManager`'s
+/// setters wire them lazily; if a heavy engine was never configured the slot
+/// is `None` and the background task simply has no access to it (the resolver
+/// will then skip that engine).
+fn spawn_background_recognize(
+    history_store: Arc<Mutex<crate::speech::HistoryStore>>,
+    asr_provider: Arc<Mutex<Option<crate::asr::VolcengineProvider>>>,
+    settings_store: Arc<Mutex<crate::settings::SettingsStore>>,
+    onnx_engine: Option<Arc<std::sync::Mutex<Option<crate::qwen3_onnx::engine::Qwen3AsrEngine>>>>,
+    sensevoice_engine: Option<Arc<std::sync::Mutex<Option<crate::sensevoice::SenseVoiceEngine>>>>,
+    engine_usage: Arc<crate::engine_usage::EngineUsageState>,
+    event_emitter: &Arc<Mutex<EventEmitter>>,
+    record_id: String,
+) {
+    // Pull the app handle (if set) so the background task can emit a
+    // history-text-updated event when recognition completes. This must happen
+    // on the async runtime because the emitter lock is a tokio Mutex.
+    let event_emitter = event_emitter.clone();
+    tokio::spawn(async move {
+        let app_handle = {
+            let emitter = event_emitter.lock().await;
+            emitter.app_handle()
+        };
+
+        // If neither a heavy local engine nor cloud is available, the resolver
+        // inside the impl will return Err quickly — no point spawning the full
+        // machinery when there's genuinely nothing to transcribe with. But
+        // determining that requires locking the engines anyway, so we just call
+        // through and let it no-op on its own; the cost is one settings read.
+        crate::commands::background_recognize_history_audio(
+            history_store,
+            settings_store,
+            asr_provider,
+            onnx_engine.unwrap_or_else(|| {
+                // No ONNX engine configured — synthesize an empty slot so the
+                // impl's ensure_*_loaded path returns Err gracefully.
+                Arc::new(std::sync::Mutex::new(None))
+            }),
+            sensevoice_engine.unwrap_or_else(|| {
+                Arc::new(std::sync::Mutex::new(None))
+            }),
+            engine_usage,
+            app_handle,
+            record_id,
+        )
+        .await;
+    });
+}
+
 async fn handle_audio_end(
     conn_id: &str,
     envelope: Envelope,
@@ -2976,7 +3031,7 @@ async fn handle_audio_end(
             }
         };
         let mut store = history_store.lock().await;
-        store.add_with_audio(
+        let new_record_id = store.add_with_audio(
             format!("{} original audio", app_name),
             device_name.clone().unwrap_or_else(|| "iOS".to_string()),
             Some(session_id.clone()),
@@ -2987,6 +3042,7 @@ async fn handle_audio_end(
             audio_duration_ms,
             Some(asr_engine.clone()),
         );
+        drop(store);
 
         info!(
             "Third-party ASR: audio end processed, original audio saved: {:?}",
@@ -2995,6 +3051,23 @@ async fn handle_audio_end(
         if let Some(eng) = &session_asr_engine {
             engine_usage.end_session(eng);
         }
+
+        // Spawn a background local re-recognition so the saved audio gets a
+        // real transcription from a built-in engine (sensevoice → qwen3_onnx
+        // → qwen3_local → cloud). Fire-and-forget: failures are logged but
+        // never block the live capture path. If no local engine is available
+        // (e.g. no model downloaded) the spawn resolves quickly and no-ops.
+        spawn_background_recognize(
+            history_store.clone(),
+            asr_provider.clone(),
+            settings_store.clone(),
+            onnx_engine.cloned(),
+            sensevoice_engine.cloned(),
+            engine_usage.clone(),
+            event_emitter,
+            new_record_id,
+        );
+
         return Ok(());
     }
 
