@@ -16,6 +16,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static RESULT: Mutex<Option<String>> = Mutex::new(None);
+/// The live in-progress combo as seen on the latest poll tick, so the
+/// frontend can show real-time feedback ("松开按键完成录制") while the
+/// user is still holding keys. Previously this was hard-coded to "" and
+/// the live preview in the UI was dead code.
+static CURRENT: Mutex<String> = Mutex::new(String::new());
 
 /// VK codes for modifier keys (specific left/right only — no generic VK_CONTROL/VK_MENU/VK_SHIFT)
 const MODIFIER_VKS: &[u16] = &[
@@ -155,6 +160,8 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
     {
         let mut r = RESULT.lock().map_err(|e| e.to_string())?;
         *r = None;
+        let mut c = CURRENT.lock().map_err(|e| e.to_string())?;
+        c.clear();
     }
 
     RECORDING.store(true, Ordering::SeqCst);
@@ -219,6 +226,11 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
 
                 let shortcut = parts.join("+");
 
+                // Publish the live in-progress combo so the UI can preview it.
+                if let Ok(mut c) = CURRENT.lock() {
+                    *c = shortcut.clone();
+                }
+
                 if !shortcut.is_empty() {
                     had_keys = true;
                     if shortcut.len() > peak_shortcut.len() {
@@ -228,7 +240,7 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
 
                 // Detect release: we had keys before, now nothing
                 if had_keys && shortcut.is_empty() {
-                    // All keys released — finalize
+                    // All keys released - finalize
                     if !peak_shortcut.is_empty() {
                         tracing::info!("Shortcut recorder finalized: {}", peak_shortcut);
                         if let Ok(mut r) = RESULT.lock() {
@@ -265,6 +277,55 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
                     }
                     RECORDING.store(false, Ordering::SeqCst);
                     break;
+                }
+
+                // Modifier-only shortcut (e.g. a lone "右 Alt"): finalize as
+                // soon as we have sampled the modifier held for at least one
+                // tick, without waiting for full release. This avoids the case
+                // where a quick tap falls between 50ms polls and `done` is
+                // never set. We still keep the release path above as a fallback.
+                if had_keys && !current_mods.is_empty() && current_regular.is_none() {
+                    // Ensure peak is the held modifier combo
+                    if peak_shortcut.is_empty() {
+                        peak_shortcut = current_mods.join("+");
+                    }
+                    // Give a short window so the user can add another modifier
+                    // (e.g. building Ctrl+Shift). If after 120ms the set is
+                    // unchanged, commit it.
+                    let mut unchanged = true;
+                    let probe = current_mods.clone();
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    let mut recheck: Vec<String> = Vec::new();
+                    for &vk in MODIFIER_VKS {
+                        if is_key_down(vk) {
+                            if let Some(name) = modifier_name(vk) {
+                                if !recheck.contains(&name) {
+                                    recheck.push(name);
+                                }
+                            }
+                        }
+                    }
+                    if recheck != probe {
+                        unchanged = false;
+                        // update current/peak and keep waiting
+                        if let Ok(mut c) = CURRENT.lock() {
+                            *c = recheck.join("+");
+                        }
+                        if recheck.join("+").len() > peak_shortcut.len() {
+                            peak_shortcut = recheck.join("+");
+                        }
+                    }
+                    if unchanged {
+                        tracing::info!(
+                            "Shortcut recorder (modifier-only): {}",
+                            peak_shortcut
+                        );
+                        if let Ok(mut r) = RESULT.lock() {
+                            *r = Some(peak_shortcut.clone());
+                        }
+                        RECORDING.store(false, Ordering::SeqCst);
+                        break;
+                    }
                 }
 
                 held_modifiers = current_mods;
@@ -304,8 +365,13 @@ pub fn poll_recorded_shortcut() -> Result<PollResult, String> {
     let r = RESULT.lock().map_err(|e| e.to_string())?;
     let done = r.is_some();
     let shortcut = r.clone().unwrap_or_default();
+    let current = if done {
+        String::new()
+    } else {
+        CURRENT.lock().map(|c| c.clone()).unwrap_or_default()
+    };
     Ok(PollResult {
-        current: if !done { String::new() } else { String::new() },
+        current,
         peak: shortcut.clone(),
         done,
         shortcut,

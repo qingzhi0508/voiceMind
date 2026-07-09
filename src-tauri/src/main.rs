@@ -5,6 +5,8 @@ mod bonjour;
 mod commands;
 mod events;
 mod injection;
+mod local_mic;
+mod hotkey_manager;
 mod network;
 mod overlay;
 mod pairing;
@@ -257,6 +259,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             info!("Setting up VoiceMind...");
 
@@ -294,6 +297,15 @@ fn main() {
 
             // Manage state first before accessing it
             app.manage(state);
+
+            // Manage the local-mic capture session holder (lives for the app's
+            // lifetime; holds the active capture between hotkey press/release).
+            app.manage(commands::LocalMicSession::new());
+
+            // Manage the global hotkey manager.
+            app.manage(std::sync::Mutex::new(hotkey_manager::HotkeyManager::new(
+                app.handle().clone(),
+            )));
 
             let overlay_window =
                 WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
@@ -572,6 +584,29 @@ fn main() {
                 }
             });
 
+            // Initialize the global recording hotkey from saved settings.
+            let hk_app = app.handle().clone();
+            let hk_settings = app.state::<AppState>().settings_store.clone();
+            tauri::async_runtime::spawn(async move {
+                let (hotkey, mode, enabled) = {
+                    let store = hk_settings.lock().await;
+                    let s = store.get();
+                    (s.local_mic_hotkey, s.local_mic_hotkey_mode, s.local_mic_enabled)
+                };
+                if !enabled || hotkey.trim().is_empty() {
+                    info!("[Hotkey] Disabled on startup (enabled={} hotkey={:?})", enabled, hotkey);
+                    return;
+                }
+                if let Some(mgr) = hk_app.try_state::<std::sync::Mutex<hotkey_manager::HotkeyManager>>() {
+                    let mode_val = hotkey_manager::HotkeyMode::from_str(&mode);
+                    if let Ok(mut guard) = mgr.lock() {
+                        if let Err(e) = guard.reconfigure(&hotkey, mode_val) {
+                            error!("[Hotkey] startup reconfigure failed: {}", e);
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -660,6 +695,12 @@ fn main() {
             commands::ble_start,
             commands::ble_stop,
             commands::ble_status,
+            commands::set_hotkey,
+            commands::set_hotkey_enabled,
+            commands::set_local_mic_device,
+            commands::list_audio_input_devices,
+            commands::start_local_recognition,
+            commands::stop_local_recognition,
             #[cfg(windows)]
             shortcut_recorder::start_shortcut_recording,
             #[cfg(windows)]

@@ -33,6 +33,9 @@ fn default_third_party_shortcut_mode() -> String {
 fn default_true() -> bool {
     true
 }
+fn default_hotkey_mode() -> String {
+    "ptt".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -73,6 +76,20 @@ pub struct Settings {
     pub ble_active: bool,
     #[serde(default)]
     pub data_dir: Option<String>,
+    // ── Global recording hotkey (invokes local-microphone recognition) ──
+    /// The key combo string recorded by the shortcut recorder, e.g.
+    /// "右 Alt" or "左 Ctrl+Shift+V". Empty means disabled.
+    #[serde(default)]
+    pub local_mic_hotkey: String,
+    /// Behavior mode: "ptt" (push-to-talk, hold) or "toggle" (press to start/stop).
+    #[serde(default = "default_hotkey_mode")]
+    pub local_mic_hotkey_mode: String,
+    /// Whether the global hotkey + local mic capture feature is enabled.
+    #[serde(default = "default_true")]
+    pub local_mic_enabled: bool,
+    /// Preferred input device name; empty = system default input device.
+    #[serde(default)]
+    pub local_mic_device: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +276,10 @@ impl Default for Settings {
             third_party_enabled: true,
             ble_active: false,
             data_dir: None,
+            local_mic_hotkey: String::new(),
+            local_mic_hotkey_mode: default_hotkey_mode(),
+            local_mic_enabled: true,
+            local_mic_device: String::new(),
         }
     }
 }
@@ -266,6 +287,11 @@ impl Default for Settings {
 pub struct SettingsStore {
     settings: Settings,
     storage_path: std::path::PathBuf,
+    /// When the local-mic feature temporarily swaps the ASR engine (because the
+    /// user's configured engine can't do live local capture), the original
+    /// engine is stashed here and restored after the session ends. In-memory
+    /// only (not persisted).
+    saved_asr_engine: Option<String>,
 }
 
 impl SettingsStore {
@@ -278,6 +304,7 @@ impl SettingsStore {
         let mut store = Self {
             settings: Settings::default(),
             storage_path,
+            saved_asr_engine: None,
         };
         store.load();
         store
@@ -379,6 +406,69 @@ impl SettingsStore {
     pub fn set_hotkey(&mut self, hotkey: String) -> Result<(), String> {
         self.settings.hotkey = hotkey;
         self.save()
+    }
+
+    // ── Local-mic global hotkey ──
+
+    pub fn get_local_mic_hotkey(&self) -> String {
+        self.settings.local_mic_hotkey.clone()
+    }
+
+    pub fn set_local_mic_hotkey(&mut self, hotkey: String) -> Result<(), String> {
+        self.settings.local_mic_hotkey = hotkey;
+        self.save()
+    }
+
+    pub fn get_local_mic_hotkey_mode(&self) -> String {
+        self.settings.local_mic_hotkey_mode.clone()
+    }
+
+    pub fn set_local_mic_hotkey_mode(&mut self, mode: String) -> Result<(), String> {
+        self.settings.local_mic_hotkey_mode = mode;
+        self.save()
+    }
+
+    pub fn get_local_mic_enabled(&self) -> bool {
+        self.settings.local_mic_enabled
+    }
+
+    pub fn set_local_mic_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        self.settings.local_mic_enabled = enabled;
+        self.save()
+    }
+
+    pub fn get_local_mic_device(&self) -> String {
+        self.settings.local_mic_device.clone()
+    }
+
+    pub fn set_local_mic_device(&mut self, device: String) -> Result<(), String> {
+        self.settings.local_mic_device = device;
+        self.save()
+    }
+
+    /// Temporarily swap the active ASR engine for a local-mic session (the
+    /// user's configured engine may not support live local capture, e.g.
+    /// "local" system speech or "third_party"). The original engine is saved
+    /// in memory and restored by [`restore_asr_engine_after_local_mic`]. This
+    /// is intentionally NOT persisted so a crash mid-session can't strand the
+    /// saved engine on the fallback value; handle_audio_start reads the
+    /// in-memory settings, which is what matters for the live session.
+    pub fn set_asr_engine_for_local_mic(&mut self, engine: &str) -> Result<(), String> {
+        if self.saved_asr_engine.is_none() {
+            self.saved_asr_engine = Some(self.settings.asr_engine.clone());
+        }
+        self.settings.asr_engine = engine.to_string();
+        Ok(())
+    }
+
+    /// Restore the ASR engine saved by [`set_asr_engine_for_local_mic`], if any.
+    pub fn restore_asr_engine_after_local_mic(&mut self) -> Result<(), String> {
+        if let Some(orig) = self.saved_asr_engine.take() {
+            self.settings.asr_engine = orig;
+            self.save()
+        } else {
+            Ok(())
+        }
     }
 
     pub fn set_ble_active(&mut self, active: bool) -> Result<(), String> {

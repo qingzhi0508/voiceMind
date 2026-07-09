@@ -58,3 +58,6 @@ skills-lock.json
 settings-fixed.png
 settings-final.png
 dark-*.png
+
+# ZCode agent session data
+.zcode/

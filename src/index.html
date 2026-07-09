@@ -581,6 +581,43 @@
               <button class="seg" data-val="violet">&#x7d2b;&#x8272;</button>
             </div>
           </div>
+          <div class="card hotkey-card">
+            <div class="hotkey-header">
+              <div class="hotkey-header-text">
+                <h3 id="settings-hotkey-title">全局录音快捷键</h3>
+                <p class="config-field-hint" id="settings-hotkey-desc">按下快捷键直接用电脑麦克风录音并识别，无需手机连接。</p>
+              </div>
+              <label class="toggle-switch">
+                <input id="hotkey-enabled" type="checkbox" checked>
+                <span class="toggle-track" id="hotkey-enabled-track"></span>
+              </label>
+            </div>
+            <div class="hotkey-fields">
+              <div class="hotkey-field">
+                <span class="hotkey-field-label" id="label-gk-shortcut">录音快捷键</span>
+                <div class="hotkey-shortcut-input">
+                  <input id="gk-shortcut" type="text" class="search-input" placeholder="点击录制按钮，按下快捷键" readonly>
+                  <button id="gk-record-shortcut" class="btn secondary" type="button">录制</button>
+                </div>
+                <span class="hotkey-field-hint" id="gk-shortcut-hint">支持单键（如 右 Alt、F1）和组合键（如 Ctrl+Shift+V）。</span>
+              </div>
+              <div class="hotkey-row-2col">
+                <label class="hotkey-field">
+                  <span class="hotkey-field-label" id="label-gk-mode">快捷键模式</span>
+                  <select id="gk-shortcut-mode">
+                    <option value="ptt">长按（按住说话）</option>
+                    <option value="toggle">短按（按下开始，再按结束）</option>
+                  </select>
+                </label>
+                <label class="hotkey-field">
+                  <span class="hotkey-field-label" id="label-gk-device">麦克风设备</span>
+                  <select id="gk-input-device">
+                    <option value="">系统默认</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
           <div class="card">
             <h3>&#x670d;&#x52a1;&#x7aef;&#x53e3;</h3>
             <input id="setting-port" type="number" min="1024" max="65535" value="8765" class="search-input" style="max-width:220px">

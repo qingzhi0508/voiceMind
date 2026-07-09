@@ -1394,7 +1394,86 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         } catch (e) { /* ONNX not available yet */ }
         // Load SenseVoice status
         await loadSensevoiceStatus();
+        // Load global recording hotkey settings
+        try { loadHotkeySettings(s); } catch (e) { console.error("loadHotkeySettings", e); }
       } catch (e) { console.error("loadSettings", e); }
+    }
+
+    function updateHotkeyEnabledToggle(checked) {
+      const el = document.getElementById("hotkey-enabled");
+      if (el) el.checked = checked;
+    }
+
+    async function loadHotkeySettings(s) {
+      const hkInput = document.getElementById("gk-shortcut");
+      const hkMode = document.getElementById("gk-shortcut-mode");
+      const hkEnabled = document.getElementById("hotkey-enabled");
+      const hkDevice = document.getElementById("gk-input-device");
+      if (hkInput) hkInput.value = s.local_mic_hotkey || "";
+      if (hkMode) hkMode.value = (s.local_mic_hotkey_mode === "toggle") ? "toggle" : "ptt";
+      const enabled = s.local_mic_enabled !== false;
+      if (hkEnabled) hkEnabled.checked = enabled;
+      updateHotkeyEnabledToggle(enabled);
+      // Populate input device dropdown
+      if (hkDevice) {
+        try {
+          const devices = await invoke("list_audio_input_devices");
+          const current = s.local_mic_device || "";
+          hkDevice.innerHTML = "";
+          const defOpt = document.createElement("option");
+          defOpt.value = "";
+          defOpt.textContent = t("hotkey.defaultDevice");
+          hkDevice.appendChild(defOpt);
+          (devices || []).forEach(name => {
+            const opt = document.createElement("option");
+            // The "(default)" suffix from the backend marks the default device.
+            const clean = name.replace(/\s*\(default\)\s*$/i, "").trim();
+            opt.value = clean;
+            opt.textContent = name;
+            if (clean && current && clean.toLowerCase() === current.toLowerCase()) opt.selected = true;
+            hkDevice.appendChild(opt);
+          });
+        } catch (e) { console.error("list_audio_input_devices", e); }
+      }
+    }
+
+    async function startLocalRecognition() {
+      if (!state.isTauri || state.localMicActive) return;
+      // Serialize start/stop so a fast release can't run before start completes.
+      const run = (async () => {
+        // Set the flag eagerly so a fast release (PTT tap) doesn't skip stop.
+        // Reset on error below.
+        state.localMicActive = true;
+        try {
+          await invoke("start_local_recognition");
+          state.localMicToggleArmed = true;
+        } catch (e) {
+          state.localMicActive = false;
+          console.error("start_local_recognition", e);
+          toast(`${t("hotkey.startFailed")}: ${typeof e === "string" ? e : (e.message || String(e))}`);
+        }
+      })();
+      state.localMicOp = run;
+      await run;
+    }
+
+    async function stopLocalRecognition() {
+      if (!state.isTauri) return;
+      // Wait for any in-flight start to finish first, so we stop a session that
+      // actually exists (avoids a stuck session on a fast PTT tap).
+      if (state.localMicOp) { try { await state.localMicOp; } catch (_) {} }
+      if (!state.localMicActive) return;
+      const run = (async () => {
+        try {
+          await invoke("stop_local_recognition");
+        } catch (e) {
+          console.error("stop_local_recognition", e);
+        } finally {
+          state.localMicActive = false;
+        }
+      })();
+      state.localMicOp = run;
+      await run;
     }
 
     async function saveSettings() {
@@ -2432,6 +2511,91 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
     document.getElementById("tp-use-virtual-mic")?.addEventListener("change", e => {
       updateThirdPartyToggle(e.target.checked);
     });
+
+    // ── Global recording hotkey (local-mic recognition) ──
+    const gkRecordBtn = document.getElementById("gk-record-shortcut");
+    if (gkRecordBtn) {
+      gkRecordBtn.addEventListener("click", async () => {
+        const shortcutInput = document.getElementById("gk-shortcut");
+        if (!shortcutInput) return;
+        gkRecordBtn.textContent = t("hotkey.recording");
+        gkRecordBtn.disabled = true;
+        shortcutInput.value = "";
+        try {
+          await invoke("start_shortcut_recording");
+        } catch (e) {
+          console.error("Failed to start shortcut recording:", e);
+          shortcutInput.value = "";
+          alert(typeof e === "string" ? e : (e.message || String(e)));
+          gkRecordBtn.textContent = t("hotkey.recordBtn");
+          gkRecordBtn.disabled = false;
+          return;
+        }
+        let timeoutGuard = setTimeout(() => {
+          clearInterval(pollInterval);
+          try { invoke("stop_shortcut_recording"); } catch (_) {}
+          gkRecordBtn.textContent = t("hotkey.recordBtn");
+          gkRecordBtn.disabled = false;
+        }, 12000);
+        const pollInterval = setInterval(async () => {
+          try {
+            const result = await invoke("poll_recorded_shortcut");
+            if (result.current) {
+              shortcutInput.value = result.current;
+              gkRecordBtn.textContent = t("hotkey.releaseToFinish");
+            }
+            if (result.done) {
+              clearTimeout(timeoutGuard);
+              clearInterval(pollInterval);
+              shortcutInput.value = result.shortcut;
+              gkRecordBtn.textContent = t("hotkey.recordBtn");
+              gkRecordBtn.disabled = false;
+              try { await invoke("stop_shortcut_recording"); } catch (_) {}
+              // Save immediately so the hotkey is re-registered live.
+              await saveGlobalHotkey();
+            }
+          } catch (e) {
+            console.error("gk poll error:", e);
+            clearTimeout(timeoutGuard);
+            clearInterval(pollInterval);
+            gkRecordBtn.textContent = t("hotkey.recordBtn");
+            gkRecordBtn.disabled = false;
+          }
+        }, 100);
+      });
+    }
+    // Re-register on mode change.
+    document.getElementById("gk-shortcut-mode")?.addEventListener("change", async () => {
+      await saveGlobalHotkey();
+    });
+    // Persist input device selection.
+    document.getElementById("gk-input-device")?.addEventListener("change", async (e) => {
+      try { await invoke("set_local_mic_device", { device: e.target.value }); }
+      catch (err) { console.error("set_local_mic_device", err); }
+    });
+    // Enable/disable toggle.
+    document.getElementById("hotkey-enabled")?.addEventListener("change", async (e) => {
+      updateHotkeyEnabledToggle(e.target.checked);
+      try { await invoke("set_hotkey_enabled", { enabled: e.target.checked }); }
+      catch (err) { console.error("set_hotkey_enabled", err); }
+    });
+
+    async function saveGlobalHotkey() {
+      const hotkey = document.getElementById("gk-shortcut")?.value || "";
+      const mode = document.getElementById("gk-shortcut-mode")?.value || "ptt";
+      try {
+        await invoke("set_hotkey", { hotkey, mode });
+        if (state.settings) {
+          state.settings.local_mic_hotkey = hotkey;
+          state.settings.local_mic_hotkey_mode = mode;
+        }
+        toast(t("hotkey.saved"));
+      } catch (e) {
+        console.error("set_hotkey", e);
+        toast(`${t("hotkey.saveFailed")}: ${typeof e === "string" ? e : (e.message || String(e))}`);
+      }
+    }
+
     document.getElementById("tp-driver-open-official")?.addEventListener("click", async () => {
       const btn = document.getElementById("tp-driver-open-official");
       const url = btn?.dataset.url || "";
@@ -2630,6 +2794,29 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
         if (bar && !bar.hidden) {
           setTimeout(() => { if (bar) bar.hidden = true; }, 3000);
         }
+      }));
+      // Global recording hotkey -> local-microphone recognition state machine.
+      // PTT mode: press = start, release = stop.
+      // Toggle mode: press toggles start/stop (armed to avoid auto-repeat).
+      unlisteners.push(await listen("hotkey-press", async () => {
+        if (state.localMicActive) {
+          // Toggle mode: a second press stops the session.
+          const mode = state.settings && state.settings.local_mic_hotkey_mode;
+          if (mode === "toggle" && state.localMicToggleArmed) {
+            state.localMicToggleArmed = false;
+            await stopLocalRecognition();
+          }
+          return;
+        }
+        await startLocalRecognition();
+      }));
+      unlisteners.push(await listen("hotkey-release", async () => {
+        const mode = state.settings && state.settings.local_mic_hotkey_mode;
+        if (mode === "ptt" && state.localMicActive) {
+          await stopLocalRecognition();
+        }
+        // Arm toggle for the next press cycle.
+        state.localMicToggleArmed = true;
       }));
       unlisteners.push(await listen("recognition-result", async event => {
         const p = event.payload || {};

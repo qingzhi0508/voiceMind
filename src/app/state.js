@@ -49,4 +49,8 @@ export const state = {
   thirdPartyDriverChecking: false,
   thirdPartyProfiles: [],
   thirdPartyActiveProfileId: '',
+  // Global recording hotkey (local-mic recognition) state machine
+  localMicActive: false,
+  localMicToggleArmed: false,
+  localMicOp: null,
 };

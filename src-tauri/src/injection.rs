@@ -718,6 +718,123 @@ pub fn shortcut_key_down(_keys: &[u16]) {}
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn shortcut_key_up(_keys: &[u16]) {}
 
+// ─── Shortcut string -> Tauri accelerator / RegisterHotKey ─────────────────
+//
+// The recorder produces CJK modifier names like "右 Alt" / "左 Ctrl+Shift+V".
+// The global-shortcut plugin and RegisterHotKey want different forms:
+//   - accelerator: "AltRight", "Control+Shift+V", "F1"
+//   - RegisterHotKey: (fsModifiers, vk)
+// These helpers translate the recorder output so the hotkey manager can pick
+// the right backend (plugin for combos, RegisterHotKey for single keys).
+
+/// Convert a recorder-style shortcut string into a Tauri accelerator string
+/// (e.g. "右 Alt" -> "AltRight", "左 Ctrl+Shift+V" -> "Control+Shift+V",
+/// "F1" -> "F1"). Returns None if the string can't be mapped.
+pub fn to_accelerator(shortcut: &str) -> Option<String> {
+    let parts: Vec<&str> = shortcut.split('+').map(|s| s.trim()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for part in &parts {
+        let mapped = match *part {
+            // Modifiers - collapsed to generic accelerator tokens.
+            "左 Ctrl" | "右 Ctrl" | "Ctrl" | "Control" => "Control",
+            "左 Alt" | "右 Alt" | "Alt" | "Option" => "Alt",
+            "左 Shift" | "右 Shift" | "Shift" => "Shift",
+            "左 Win" | "右 Win" | "Win" | "Cmd" | "Command" => "Super",
+            // Regular keys
+            "Space" => "Space",
+            "Enter" | "Return" => "Return",
+            "Tab" => "Tab",
+            "Esc" | "Escape" => "Escape",
+            "Backspace" | "Back" => "Backspace",
+            "Delete" | "Del" => "Delete",
+            "Insert" | "Ins" => "Insert",
+            "Home" => "Home",
+            "End" => "End",
+            "PageUp" | "PgUp" => "PageUp",
+            "PageDown" | "PgDn" => "PageDown",
+            "Up" => "Up",
+            "Down" => "Down",
+            "Left" => "Left",
+            "Right" => "Right",
+            ";" => "Semicolon",
+            "=" => "Equal",
+            "," => "Comma",
+            "-" => "Minus",
+            "." => "Period",
+            "/" => "Slash",
+            "`" => "Backquote",
+            "[" => "BracketLeft",
+            "\\" => "Backslash",
+            "]" => "BracketRight",
+            "'" => "Quote",
+            // Function keys: Tauri accepts "F1".."F24" verbatim.
+            s if (s.starts_with('F') || s.starts_with('f'))
+                && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) =>
+            {
+                let n: u16 = s[1..].parse().unwrap();
+                out.push(format!("F{}", n));
+                continue;
+            }
+            s if s.len() == 1 => {
+                let c = s.chars().next().unwrap();
+                if c.is_ascii_alphanumeric() {
+                    // Uppercase single letter/digit.
+                    &s[..1]
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
+        };
+        out.push(mapped.to_string());
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out.join("+"))
+}
+
+/// Whether the shortcut is a single modifier key (e.g. "右 Alt", "左 Ctrl")
+/// with no trailing regular key. These are handled by the low-level backend
+/// (RegisterHotKey on Windows) rather than the accelerator plugin.
+pub fn is_single_modifier_shortcut(shortcut: &str) -> bool {
+    let parts: Vec<&str> = shortcut.split('+').map(|s| s.trim()).collect();
+    if parts.len() != 1 {
+        return false;
+    }
+    matches!(
+        parts[0],
+        "左 Ctrl" | "右 Ctrl"
+            | "左 Alt" | "右 Alt"
+            | "左 Shift" | "右 Shift"
+            | "左 Win" | "右 Win"
+            | "左 Option" | "右 Option"
+            | "左 Cmd" | "右 Cmd"
+            | "Fn"
+    )
+}
+
+/// Whether the shortcut is a multi-modifier combo with no main key (e.g.
+/// "Control+Alt", "Ctrl+Shift"). These cannot be registered as accelerators
+/// and are not valid single-key shortcuts either.
+pub fn is_modifiers_only_combo(shortcut: &str) -> bool {
+    let parts: Vec<&str> = shortcut.split('+').map(|s| s.trim()).collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    let modifiers = [
+        "左 Ctrl", "右 Ctrl", "Ctrl", "Control",
+        "左 Alt", "右 Alt", "Alt", "Option",
+        "左 Shift", "右 Shift", "Shift",
+        "左 Win", "右 Win", "Win", "Cmd", "Command",
+        "左 Option", "右 Option", "左 Cmd", "右 Cmd", "Fn",
+    ];
+    parts.iter().all(|p| modifiers.contains(p))
+}
+
 // ─── Windows shortcut tests ───────────────────────────────────────────────
 
 #[cfg(all(test, windows))]

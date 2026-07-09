@@ -139,6 +139,110 @@
   margin-top: 1px;
 }
 
+/* Toggle switch (iOS-style) */
+.toggle-switch {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  height: 24px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.toggle-switch input { display: none; }
+.toggle-track {
+  position: absolute;
+  inset: 0;
+  background: var(--border);
+  border-radius: 12px;
+  transition: background var(--duration-quick) var(--ease-gentle);
+}
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+  transition: transform var(--duration-quick) var(--ease-spring);
+}
+.toggle-switch input:checked + .toggle-track {
+  background: var(--accent);
+}
+.toggle-switch input:checked + .toggle-track::after {
+  transform: translateX(20px);
+}
+
+/* Hotkey settings card */
+.hotkey-card .config-field-hint { margin-bottom: 0; }
+.hotkey-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-lg);
+}
+.hotkey-header-text { flex: 1; min-width: 0; }
+.hotkey-header-text h3 { margin-bottom: 4px; }
+.hotkey-fields {
+  display: grid;
+  gap: var(--space-lg);
+  margin-top: var(--space-lg);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--border);
+}
+.hotkey-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hotkey-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.hotkey-field-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+.hotkey-shortcut-input {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.hotkey-shortcut-input input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+}
+.hotkey-shortcut-input .btn {
+  flex: none;
+  width: fit-content;
+}
+.hotkey-row-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-lg);
+}
+.hotkey-field select {
+  width: 100%;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--input-bg);
+}
+.hotkey-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 /* Third-party virtual audio driver status */
 .driver-status-card {
   display: grid;

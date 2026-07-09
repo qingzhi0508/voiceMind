@@ -982,6 +982,90 @@ impl ConnectionManager {
         }
     }
 
+    /// Create a synthetic connection for local-microphone capture. This lets
+    /// the local mic hotkey drive the *same* ASR pipeline as a phone session
+    /// (process_ble_audio_start/data/end), without any real TCP/BLE transport.
+    /// Outgoing writes (e.g. sending `result` back to the phone) are dropped
+    /// silently via a closed channel.
+    pub async fn create_local_mic_connection(&self, conn_id: &str) -> Result<(), String> {
+        info!("[LocalMic] Creating synthetic connection: {}", conn_id);
+        let (ble_sender, _ble_receiver) =
+            tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let mut conns = self.connections.write().await;
+        conns.insert(
+            conn_id.to_string(),
+            Connection {
+                id: conn_id.to_string(),
+                device_id: Some("local-mic".to_string()),
+                device_name: Some("Local Microphone".to_string()),
+                state: ConnectionState::Paired,
+                writer: ConnectionWriter::Ble(ble_sender),
+                last_pong: Instant::now(),
+                secret_key: None,
+                current_session_id: None,
+                last_audio_activity: None,
+                virtual_mic_bytes_sent: 0,
+                streaming_cloud_asr: None,
+                qwen3_vad: None,
+                qwen3_vad_poll_task: None,
+                qwen3_onnx_state: None,
+                third_party_shortcut_keys: None,
+                third_party_shortcut_mode: None,
+                third_party_default_input_guard: None,
+                audio_buffer: Vec::new(),
+                audio_sample_rate: 16000,
+                audio_channels: 1,
+                session_asr_engine: None,
+                defer_injection: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// Remove the synthetic local-mic connection, aborting any in-flight ASR
+    /// session state (mirrors remove_ble_connection's cleanup).
+    pub async fn remove_local_mic_connection(&self, conn_id: &str) {
+        info!("[LocalMic] Removing synthetic connection: {}", conn_id);
+        let mut conns = self.connections.write().await;
+        if let Some(mut conn) = conns.remove(conn_id) {
+            cleanup_third_party_session(&mut conn, "local-mic stopped");
+            if let Some(handle) = conn.qwen3_vad_poll_task {
+                handle.abort();
+            }
+            if let Some(onnx_state) = conn.qwen3_onnx_state {
+                onnx_state.cancel_token.cancel();
+                if let Some(handle) = onnx_state.interval_handle {
+                    handle.abort();
+                }
+            }
+            if matches!(conn.state, ConnectionState::Listening) {
+                let session_id = conn
+                    .current_session_id
+                    .clone()
+                    .unwrap_or_else(|| format!("{}-stopped", conn.id));
+                let emitter = self.event_emitter.lock().await;
+                emitter.emit_listening_stopped(session_id);
+            }
+        }
+    }
+
+    /// Whether a local-mic recognition session is currently in progress for the
+    /// given synthetic connection id.
+    pub async fn is_local_mic_listening(&self, conn_id: &str) -> bool {
+        let conns = self.connections.read().await;
+        conns
+            .get(conn_id)
+            .map(|c| matches!(c.state, ConnectionState::Listening))
+            .unwrap_or(false)
+    }
+
+    /// Return the current session id of a connection, if any (used to finalize
+    /// a local-mic session via process_ble_audio_end).
+    pub async fn current_session_id_for(&self, conn_id: &str) -> Option<String> {
+        let conns = self.connections.read().await;
+        conns.get(conn_id).and_then(|c| c.current_session_id.clone())
+    }
+
     /// Process a BLE control message (audioStart/audioData/audioEnd)
     /// through the same ASR pipeline as TCP connections.
     pub async fn process_ble_message(

@@ -701,6 +701,239 @@ pub async fn get_listening_status(state: State<'_, AppState>) -> Result<bool, St
     Ok(status.is_some())
 }
 
+// ===========================================================================
+// Global recording hotkey + local-microphone recognition
+// ===========================================================================
+
+/// Holds the live local-mic capture for the duration of a hotkey-triggered
+/// recognition session. Managed via `app.manage`.
+pub struct LocalMicSession {
+    pub capture: Mutex<Option<crate::local_mic::LocalMicCapture>>,
+}
+
+impl LocalMicSession {
+    pub fn new() -> Self {
+        Self {
+            capture: Mutex::new(None),
+        }
+    }
+}
+
+/// Save the global recording hotkey + mode and re-register it live.
+#[tauri::command]
+pub async fn set_hotkey(
+    hotkey: String,
+    mode: String,
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    {
+        let mut store = state.settings_store.lock().await;
+        store.set_local_mic_hotkey(hotkey.clone())?;
+        store.set_local_mic_hotkey_mode(mode.clone())?;
+    }
+    // Re-register the hotkey. HotkeyManager is managed as Tauri state.
+    if let Some(mgr) = app.try_state::<std::sync::Mutex<crate::hotkey_manager::HotkeyManager>>()
+    {
+        let mode_val = crate::hotkey_manager::HotkeyMode::from_str(&mode);
+        let mut guard = mgr.lock().map_err(|e| e.to_string())?;
+        guard.reconfigure(&hotkey, mode_val)?;
+    }
+    Ok(())
+}
+
+/// Enable/disable the global hotkey feature. When disabling, unregister.
+#[tauri::command]
+pub async fn set_hotkey_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let hotkey;
+    let mode;
+    {
+        let mut store = state.settings_store.lock().await;
+        store.set_local_mic_enabled(enabled)?;
+        hotkey = store.get_local_mic_hotkey();
+        mode = store.get_local_mic_hotkey_mode();
+    }
+    if let Some(mgr) = app.try_state::<std::sync::Mutex<crate::hotkey_manager::HotkeyManager>>()
+    {
+        let mode_val = crate::hotkey_manager::HotkeyMode::from_str(&mode);
+        let mut guard = mgr.lock().map_err(|e| e.to_string())?;
+        if enabled {
+            guard.reconfigure(&hotkey, mode_val)?;
+        } else {
+            guard.reconfigure("", mode_val)?;
+        }
+    }
+    Ok(())
+}
+
+/// Persist the preferred local-mic input device name.
+#[tauri::command]
+pub async fn set_local_mic_device(
+    device: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut store = state.settings_store.lock().await;
+    store.set_local_mic_device(device)
+}
+
+/// List available audio input devices for the settings UI.
+#[tauri::command]
+pub async fn list_audio_input_devices() -> Result<Vec<String>, String> {
+    crate::local_mic::list_input_devices()
+}
+
+/// Start a local-microphone recognition session: create a synthetic
+/// connection, fire audioStart through the standard ASR pipeline, and begin
+/// capturing from the configured input device. The session is owned by
+/// [`LocalMicSession`] and stopped by [`stop_local_recognition`].
+#[tauri::command]
+pub async fn start_local_recognition(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    use crate::local_mic::LOCAL_MIC_CONN_ID;
+
+    // Read settings: device + chosen ASR engine. For engines that can't run
+    // a live local-mic session ("local" system speech, "third_party"), fall
+    // back to a file/stream-capable engine so the feature still works.
+    let (device, mut engine) = {
+        let store = state.settings_store.lock().await;
+        let s = store.get();
+        (s.local_mic_device.clone(), s.asr_engine.clone())
+    };
+    if engine == "local" || engine == "third_party" {
+        // Prefer qwen3_onnx, then sensevoice, then cloud for live capture.
+        let onnx_loaded = state
+            .qwen3_onnx_engine
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        let sense_loaded = state
+            .sensevoice_engine
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        let original = engine.clone();
+        engine = if onnx_loaded {
+            "qwen3_onnx".to_string()
+        } else if sense_loaded {
+            "sensevoice".to_string()
+        } else {
+            "qwen3_onnx".to_string()
+        };
+        tracing::info!(
+            "[LocalMic] ASR engine '{}' not usable for live local mic; falling back to '{}'",
+            original,
+            engine
+        );
+    }
+
+    // If the chosen engine differs from the stored one, temporarily set it so
+    // handle_audio_start picks the right branch. We restore on stop.
+    {
+        let mut store = state.settings_store.lock().await;
+        let cur = store.get().asr_engine.clone();
+        if cur != engine {
+            tracing::info!("[LocalMic] Temporarily switching asr_engine {} -> {}", cur, engine);
+            store.set_asr_engine_for_local_mic(&engine)?;
+        }
+    }
+
+    let conn_mgr = state.connection_manager.clone();
+
+    // Ensure a synthetic connection exists (idempotent).
+    {
+        let mgr = conn_mgr.lock().await;
+        mgr.create_local_mic_connection(LOCAL_MIC_CONN_ID).await?;
+    }
+
+    // Begin the ASR session via the standard pipeline.
+    let session_id = format!("local-{}", uuid::Uuid::new_v4());
+    {
+        let mgr = conn_mgr.lock().await;
+        mgr.process_ble_audio_start(LOCAL_MIC_CONN_ID, session_id.clone(), 16000, 1)
+            .await?;
+    }
+
+    // Start capturing.
+    let capture = crate::local_mic::LocalMicCapture::start(&device, conn_mgr.clone())
+        .map_err(|e| {
+            // Roll back the session start on capture failure.
+            let conn_mgr = conn_mgr.clone();
+            let session_id = session_id.clone();
+            tauri::async_runtime::spawn(async move {
+                let mgr = conn_mgr.lock().await;
+                let _ = mgr
+                    .process_ble_audio_end(LOCAL_MIC_CONN_ID, session_id)
+                    .await;
+                let _ = mgr.remove_local_mic_connection(LOCAL_MIC_CONN_ID).await;
+            });
+            e
+        })?;
+
+    if let Some(session) = app.try_state::<LocalMicSession>() {
+        let mut guard = session.capture.lock().await;
+        *guard = Some(capture);
+    }
+
+    tracing::info!("[LocalMic] recognition started, session {}", session_id);
+    Ok(session_id)
+}
+
+/// Stop the active local-microphone recognition session: stop capture, fire
+/// audioEnd so the ASR engine finalizes + injects the text, then tear down
+/// the synthetic connection.
+#[tauri::command]
+pub async fn stop_local_recognition(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    use crate::local_mic::LOCAL_MIC_CONN_ID;
+
+    // Stop capture first so no more audio is fed after audioEnd.
+    if let Some(session) = app.try_state::<LocalMicSession>() {
+        let mut guard = session.capture.lock().await;
+        if let Some(mut capture) = guard.take() {
+            capture.stop();
+        }
+    }
+
+    // End the ASR session: handle_audio_end finalizes the engine, injects text,
+    // saves history, and hides the overlay. We don't gate on is_local_mic_listening
+    // because a fast PTT release could race the still-in-flight start; calling
+    // audio_end on a not-yet-Listening (or already-Paired) connection is safe.
+    let sid = {
+        let mgr = state.connection_manager.lock().await;
+        mgr.current_session_id_for(LOCAL_MIC_CONN_ID)
+            .await
+            .unwrap_or_else(|| format!("local-{}", uuid::Uuid::new_v4()))
+    };
+    {
+        let mgr = state.connection_manager.lock().await;
+        let _ = mgr
+            .process_ble_audio_end(LOCAL_MIC_CONN_ID, sid)
+            .await;
+    }
+    // Restore the user's ASR engine if we temporarily switched it.
+    {
+        let mut store = state.settings_store.lock().await;
+        store.restore_asr_engine_after_local_mic()?;
+    }
+    // Remove the synthetic connection (best-effort; the end handler may
+    // already be running async).
+    {
+        let mgr = state.connection_manager.lock().await;
+        let _ = mgr.remove_local_mic_connection(LOCAL_MIC_CONN_ID).await;
+    }
+
+    tracing::info!("[LocalMic] recognition stopped");
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn start_service(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let mut conn_mgr = state.connection_manager.lock().await;

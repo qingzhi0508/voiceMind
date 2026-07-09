@@ -20,6 +20,8 @@ use crate::injection::is_modifier_keycode;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static RESULT: Mutex<Option<String>> = Mutex::new(None);
+/// Live in-progress combo, updated on every event so the UI can preview it.
+static CURRENT: Mutex<String> = Mutex::new(String::new());
 
 /// Wrapper to make raw pointer Send-safe (we only access from main thread).
 struct SendId(id);
@@ -147,6 +149,8 @@ pub fn start_shortcut_recording(_app: AppHandle) -> Result<(), String> {
     {
         let mut r = RESULT.lock().map_err(|e| e.to_string())?;
         *r = None;
+        let mut c = CURRENT.lock().map_err(|e| e.to_string())?;
+        c.clear();
     }
 
     RECORDING.store(true, Ordering::SeqCst);
@@ -252,8 +256,13 @@ pub fn poll_recorded_shortcut() -> Result<PollResult, String> {
     let r = RESULT.lock().map_err(|e| e.to_string())?;
     let done = r.is_some();
     let shortcut = r.clone().unwrap_or_default();
+    let current = if done {
+        String::new()
+    } else {
+        CURRENT.lock().map(|c| c.clone()).unwrap_or_default()
+    };
     Ok(PollResult {
-        current: String::new(),
+        current,
         peak: shortcut.clone(),
         done,
         shortcut,
@@ -294,6 +303,10 @@ fn handle_nsevent(event: id, state: &Arc<RecState>) {
 
                 *state.held_modifiers.lock().unwrap() = mods;
                 let shortcut = state.held_modifiers.lock().unwrap().join("+");
+                // Publish live preview
+                if let Ok(mut c) = CURRENT.lock() {
+                    *c = shortcut.clone();
+                }
                 if !shortcut.is_empty() {
                     state.had_keys.store(true, Ordering::Relaxed);
                     let mut peak = state.peak_shortcut.lock().unwrap();
@@ -327,7 +340,10 @@ fn handle_nsevent(event: id, state: &Arc<RecState>) {
                 parts.push(key_name);
 
                 let shortcut = parts.join("+");
-                *state.peak_shortcut.lock().unwrap() = shortcut;
+                *state.peak_shortcut.lock().unwrap() = shortcut.clone();
+                if let Ok(mut c) = CURRENT.lock() {
+                    *c = shortcut;
+                }
 
                 // Finalize immediately on non-modifier key press
                 finalize(state);
