@@ -1,9 +1,10 @@
 [package]
 name = "voicemind"
-version = "0.9.3"
+version = "0.9.4"
 edition = "2021"
 description = "VoiceMind - iPhone as wireless microphone"
 authors = ["VoiceMind Team"]
+license = "GPL-3.0"
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }

@@ -2,6 +2,15 @@
   "name": "voice-mind-windows",
   "version": "0.9.4",
   "description": "VoiceMind for Windows",
+  "license": "GPL-3.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qingzhi0508/VoiceMind.git"
+  },
+  "homepage": "https://github.com/qingzhi0508/VoiceMind",
+  "bugs": {
+    "url": "https://github.com/qingzhi0508/VoiceMind/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

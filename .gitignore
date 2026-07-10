@@ -74,3 +74,6 @@ temp-test/
 # VB-CABLE driver pack (redistribution not permitted by its license;
 # users install it themselves - see docs)
 vendor/vbcable/*.zip
+
+# AI agent working notes (internal, not for public release)
+docs/superpowers/

@@ -45,3 +45,42 @@ VoiceMind 支持多种可切换的识别引擎，按需选择：
 ---
 
 如有问题或建议，欢迎在 [Issues](https://github.com/qingzhi0508/VoiceMind/issues) 反馈。
+
+## 🛠️ 开发
+
+### 环境要求
+
+- [Node.js](https://nodejs.org) LTS
+- [Rust](https://rustup.rs) (stable)
+- Windows: Visual Studio Build Tools (MSVC + Windows SDK)
+- macOS: Xcode Command Line Tools
+
+### 从源码构建
+
+```bash
+# 克隆仓库
+git clone https://github.com/qingzhi0508/VoiceMind.git
+cd VoiceMind
+
+# 安装依赖
+npm install
+
+# 开发模式运行
+npm run tauri dev
+
+# 编译生产版本
+npm run tauri build
+```
+
+> **签名构建**：自动更新签名密钥存放在独立的私有仓库 `voicemind-secrets` 中。如需构建可自动更新的签名版本，请参考 [docs/SECRETS.md](docs/SECRETS.md)。无签名密钥仍可正常编译和本地使用，只是无法通过 Tauri updater 自动更新。
+
+更多构建细节参见 [AGENTS.md](AGENTS.md) 和 [docs/UPDATER.md](docs/UPDATER.md)。
+
+## 📄 许可证
+
+本项目基于 [GPL-3.0](LICENSE) 许可证开源。使用、修改和分发请遵守许可证条款。
+
+### 第三方依赖
+
+- [ble-peripheral-rust](vendor/ble-peripheral-rust/) - MIT License, Copyright (c) 2024 Rohit Kumar
+- VB-CABLE 虚拟音频驱动 - 需用户自行安装（许可不允许再分发），见 [官网](https://vb-audio.com/Cable/)

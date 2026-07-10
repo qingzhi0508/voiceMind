@@ -94,7 +94,7 @@ Changes since {previous_version}:
 ### Step 5: 编译
 
 ```bash
-cd D:/my-data/voicemind-universe
+cd <repo-root>
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/voicemind-secrets/windows/voicemind-updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<密码见 voicemind-secrets>"
 npm run tauri build
