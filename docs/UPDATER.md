@@ -9,7 +9,7 @@
 
 ### 多平台签名
 
-Windows 和 macOS 使用**各自独立的签名密钥对**，私钥分别保存在各自的编译机器上：
+Windows 和 macOS 使用**各自独立的签名密钥对**，私钥保存在独立的私有仓库 `voicemind-secrets` 中（详见 `docs/SECRETS.md`）：
 - **Windows 公钥**嵌入在 `src-tauri/tauri.conf.json`（base 配置）的 `plugins.updater.pubkey`
 - **macOS 公钥**嵌入在 `src-tauri/tauri.macos.conf.json`（macOS 平台覆盖配置）；构建时按 RFC 7396 自动合并，覆盖 base 的 `pubkey`
 - `latest.json` 按平台条目隔离（`windows` / `darwin-aarch64`），每个平台有独立的 `signature`
@@ -28,12 +28,14 @@ https://github.com/qingzhi0508/VoiceMind/releases/latest/download/latest.json
 
 ### 签名密钥
 
-| 平台 | 私钥（各自机器本地，不入库） | 公钥嵌入位置 |
-|------|------|------|
-| Windows | `~/.tauri/voicemind-updater.key`（Windows 机器） | `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`（base） |
-| macOS | `~/.tauri/voicemind-updater.key`（Mac 机器，**另一对独立密钥**，仅文件名相同） | `src-tauri/tauri.macos.conf.json` → `plugins.updater.pubkey`（macOS 覆盖） |
+签名密钥存放在独立的私有仓库 `voicemind-secrets`（本仓库不含任何私钥）。详见 `docs/SECRETS.md`。
 
-两台的私钥是**不同的密钥对**，只是文件名相同。均为空密码。
+| 平台 | 私钥位置（`voicemind-secrets` 仓库） | 公钥嵌入位置 |
+|------|------|------|
+| Windows | `windows/voicemind-updater.key` | `src-tauri/tauri.conf.json` -> `plugins.updater.pubkey`（base） |
+| macOS | `macos/voicemind-updater.key`（**另一对独立密钥**，仅文件名相同） | `src-tauri/tauri.macos.conf.json` -> `plugins.updater.pubkey`（macOS 覆盖） |
+
+两台的私钥是**不同的密钥对**，只是文件名相同。密码见 `voicemind-secrets` 仓库 README。
 
 > **注意**：Tauri 不支持 `TAURI_SIGNING_PRIVATE_KEY_PATH` 环境变量，必须使用 `TAURI_SIGNING_PRIVATE_KEY`。
 
@@ -93,8 +95,8 @@ Changes since {previous_version}:
 
 ```bash
 cd D:/my-data/voicemind-universe
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/voicemind-secrets/windows/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<密码见 voicemind-secrets>"
 npm run tauri build
 ```
 
@@ -118,8 +120,8 @@ npm run tauri build
 先 DryRun 验证资产列表（注意：`--DryRun` 本身不跳过编译，必须配 `--SkipBuild`）：
 
 ```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/voicemind-secrets/windows/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<密码见 voicemind-secrets>"
 npm run release:github -- --SkipBuild --DryRun
 ```
 
@@ -139,7 +141,7 @@ npm run release:github -- --SkipBuild
 
 ## macOS 发布流程
 
-macOS 用**独立的签名密钥**：公钥在 `src-tauri/tauri.macos.conf.json`（也存于 `keys/macos/voicemind-updater.pub`），私钥在**仓库内** `keys/macos/voicemind-updater.key`（详见 `keys/README.md`）。发布脚本是 `scripts/publish-github-release.sh`，命令 `npm run release:github:mac` —— 脚本会**自动从仓库加载私钥**（无需手动 `export TAURI_SIGNING_PRIVATE_KEY`）。前置：`gh` 已登录（`gh auth login`）。
+macOS 用**独立的签名密钥**：公钥在 `src-tauri/tauri.macos.conf.json`，私钥在独立私有仓库 `voicemind-secrets`（详见 `docs/SECRETS.md`）。发布脚本是 `scripts/publish-github-release.sh`，命令 `npm run release:github:mac` —— 脚本会**自动从仓库加载私钥**（无需手动 `export TAURI_SIGNING_PRIVATE_KEY`）。前置：`gh` 已登录（`gh auth login`）。
 
 ### Step 1: 停掉占用 target 的进程
 
@@ -168,7 +170,7 @@ git push
 ### Step 5: 编译（签名）
 
 ```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat keys/macos/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/voicemind-secrets/macos/voicemind-updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npm run tauri build
 ```
@@ -227,7 +229,7 @@ hdiutil detach "/Volumes/<卷名>" -force        # 或： diskutil eject force d
 rm -f src-tauri/target/release/bundle/macos/rw.*.dmg
 
 # 4. 重新构建（Rust 已缓存，只重跑打包，很快）
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/voicemind-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/voicemind-secrets/macos/voicemind-updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npm run tauri build
 ```

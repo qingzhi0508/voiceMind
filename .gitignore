@@ -61,3 +61,16 @@ dark-*.png
 
 # ZCode agent session data
 .zcode/
+
+# Signing keys (kept in a separate private repo: voicemind-secrets)
+keys/
+
+# Dev logs (contain local paths / usernames)
+.codex-logs/
+
+# Dev test scaffolding
+temp-test/
+
+# VB-CABLE driver pack (redistribution not permitted by its license;
+# users install it themselves - see docs)
+vendor/vbcable/*.zip

@@ -1439,6 +1439,13 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
 
     async function startLocalRecognition() {
       if (!state.isTauri || state.localMicActive) return;
+      // The third-party engine relies on an external app's own mic capture via
+      // the virtual mic; it cannot be driven by the local-mic hotkey.
+      const engine = getPreferredEngine();
+      if (engine === "third_party") {
+        toast(t("hotkey.thirdPartyNotSupported"));
+        return;
+      }
       // Serialize start/stop so a fast release can't run before start completes.
       const run = (async () => {
         // Set the flag eagerly so a fast release (PTT tap) doesn't skip stop.

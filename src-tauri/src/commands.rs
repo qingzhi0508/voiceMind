@@ -797,15 +797,16 @@ pub async fn start_local_recognition(
 ) -> Result<String, String> {
     use crate::local_mic::LOCAL_MIC_CONN_ID;
 
-    // Read settings: device + chosen ASR engine. For engines that can't run
-    // a live local-mic session ("local" system speech, "third_party"), fall
-    // back to a file/stream-capable engine so the feature still works.
+    // Read settings: device + chosen ASR engine. The "local" system speech
+    // engine can't run a live local-mic session, so fall back to a
+    // file/stream-capable engine. "third_party" routes through the virtual-mic
+    // + shortcut path in handle_audio_start, so it is left as-is here.
     let (device, mut engine) = {
         let store = state.settings_store.lock().await;
         let s = store.get();
         (s.local_mic_device.clone(), s.asr_engine.clone())
     };
-    if engine == "local" || engine == "third_party" {
+    if engine == "local" {
         // Prefer qwen3_onnx, then sensevoice, then cloud for live capture.
         let onnx_loaded = state
             .qwen3_onnx_engine

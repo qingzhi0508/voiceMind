@@ -219,6 +219,7 @@ const messages = {
     "hotkey.saved": "快捷键已保存",
     "hotkey.saveFailed": "保存失败",
     "hotkey.startFailed": "启动识别失败",
+    "hotkey.thirdPartyNotSupported": "当前为第三方语音引擎，不支持本地麦克风快捷键",
 
     "speech.tpDriverDefaultName": "虚拟音频驱动",
     "speech.tpDriverCheckingTitle": "正在检查虚拟音频驱动",
@@ -544,6 +545,7 @@ const messages = {
     "hotkey.saved": "Shortcut saved",
     "hotkey.saveFailed": "Save failed",
     "hotkey.startFailed": "Failed to start recognition",
+    "hotkey.thirdPartyNotSupported": "The third-party engine does not support the local-mic hotkey",
 
     "speech.tpDriverDefaultName": "virtual audio driver",
     "speech.tpDriverCheckingTitle": "Checking virtual audio driver",

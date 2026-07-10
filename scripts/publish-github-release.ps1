@@ -159,18 +159,15 @@ $releaseTitleValue = if ($ReleaseTitle) { $ReleaseTitle } else { "语麦 Windows
 $manifestOutputPath = Join-Path $bundleRoot "latest.json"
 
 if (-not $SkipBuild) {
-  # Auto-load Windows signing key from the repo if not already in the environment.
-  # Lets `npm run release:github` work without manually exporting the key.
-  # See keys/README.md.
-  $windowsKeyPath = Join-Path $windowsRoot "keys\windows\voicemind-updater.key"
-  if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PATH -and -not $env:TAURI_SIGNING_PRIVATE_KEY -and (Test-Path -LiteralPath $windowsKeyPath)) {
-    $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -LiteralPath $windowsKeyPath -Raw
-    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "voicemind2024"
-    Write-Host "Loaded Windows signing key from keys\windows\voicemind-updater.key"
-  }
-
+  # Signing keys live in a separate private repo (voicemind-secrets) and are
+  # loaded via environment variables. See docs/SECRETS.md.
   if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PATH -and -not $env:TAURI_SIGNING_PRIVATE_KEY) {
-    throw "TAURI_SIGNING_PRIVATE_KEY_PATH or TAURI_SIGNING_PRIVATE_KEY must be set before building a signed updater release."
+    Write-Host "TAURI_SIGNING_PRIVATE_KEY (or _PATH) is not set." -ForegroundColor Red
+    Write-Host "Load it from the voicemind-secrets repo before building:" -ForegroundColor Yellow
+    Write-Host '  $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content <secrets>\windows\voicemind-updater.key -Raw' -ForegroundColor Yellow
+    Write-Host '  $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<password>"' -ForegroundColor Yellow
+    Write-Host "See docs/SECRETS.md for details." -ForegroundColor Yellow
+    exit 1
   }
 
   Invoke-Step "Building Windows release bundles" {
