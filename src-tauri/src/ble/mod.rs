@@ -278,13 +278,8 @@ impl BleManager {
                 });
                 if let Some(ref app) = app_handle {
                     use tauri::Emitter;
-                    let user_msg = if e.contains("Aborted") || e.contains("aborted") || e.contains("peripheral") {
-                        "Bluetooth adapter does not support BLE advertising (peripheral role). This is common with some Realtek adapters. Please use Wi-Fi connection instead."
-                    } else {
-                        "Failed to start Bluetooth. Please check your Bluetooth is enabled."
-                    };
                     let _ = app.emit("ble-error", serde_json::json!({
-                        "error": user_msg,
+                        "error": "蓝牙启动失败，请检查蓝牙是否已开启，或使用 Wi-Fi 连接",
                         "detail": e,
                     }));
                 }
@@ -384,30 +379,6 @@ impl BleManager {
 
         info!("[BLE] Bluetooth powered on (after {} checks)", wait_checks);
         Self::update_ble_state(&state_store, &app_handle, BleState::Advertising);
-
-        // On Windows, check if the adapter supports BLE peripheral role.
-        // Many adapters (especially Realtek) only support central role and
-        // cannot advertise -- GattServiceProvider.StartAdvertising returns
-        // Aborted silently.
-        match peripheral.is_peripheral_supported().await {
-            Ok(true) => {
-                info!("[BLE] Adapter supports peripheral role");
-            }
-            Ok(false) => {
-                error!("[BLE] This Bluetooth adapter does NOT support peripheral/advertising role. BLE disabled.");
-                Self::update_ble_state(&state_store, &app_handle, BleState::Unavailable);
-                if let Some(ref app) = app_handle {
-                    use tauri::Emitter;
-                    let _ = app.emit("ble-error", serde_json::json!({
-                        "error": "This Bluetooth adapter does not support peripheral/advertising role. BLE is unavailable on this device."
-                    }));
-                }
-                return Err("Bluetooth adapter does not support peripheral role".to_string());
-            }
-            Err(e) => {
-                warn!("[BLE] Failed to check peripheral role support: {} (continuing)", e);
-            }
-        }
 
         // Add VoiceMind GATT service
         let service = gatt::build_vm_service();

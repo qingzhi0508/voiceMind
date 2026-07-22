@@ -85,34 +85,15 @@ impl PeripheralManager {
             gatt_object
                 .obj
                 .StartAdvertisingWithParameters(&advertisement_parameter)?;
-            // Check status: Aborted means the adapter rejected advertising
-            // (common on adapters that don't support peripheral role).
-            let status = gatt_object.obj.AdvertisementStatus()?;
-            if status == GattServiceProviderAdvertisementStatus::Aborted {
-                log::error!(
-                    "GATT service advertising was Aborted (adapter may not support peripheral role)"
-                );
-                return Err(windows::core::Error::new(
-                    windows::core::HRESULT(-1),
-                    "GATT service advertising aborted",
-                ));
-            }
-            log::info!("[WinRT] GATT advertising status: {:?}", status);
         }
 
-        // On Windows, GattServiceProvider does not broadcast a LocalName in
-        // the advertisement payload. iOS clients that scan by service UUID
-        // will still discover the device (the service UUID is included in the
-        // GATT advertisement), but the displayed name will be the Windows
-        // Bluetooth adapter name rather than "VoiceMind".
-        //
-        // We attempted to use BluetoothLEAdvertisementPublisher to broadcast
-        // a custom name alongside the GATT service, but Start() returns
-        // E_INVALIDARG on some Windows builds when a GattServiceProvider is
-        // already advertising. This is a known WinRT limitation.
+        // Note: GattServiceProvider advertising is asynchronous -- the status
+        // may briefly show Aborted/Stopped before transitioning to Started.
+        // We do NOT check the status here (the original working code didn't
+        // either) to avoid false failures during the transition window.
+
         log::info!(
-            "BLE advertising started (name request: '{}', {} service UUID(s)); \
-             device will appear under Windows Bluetooth name on iOS",
+            "BLE advertising started (name request: '{}', {} service UUID(s))",
             name,
             uuids.len()
         );
