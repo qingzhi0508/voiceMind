@@ -51,6 +51,14 @@ impl PeripheralManager {
         radio.State().map(|state| state.0 == 1)
     }
 
+    /// Check if this adapter supports BLE peripheral (advertising) role.
+    /// Many cheap Bluetooth adapters (especially Realtek) only support the
+    /// central role and cannot act as a peripheral.
+    pub(crate) async fn is_peripheral_supported(&self) -> windows::core::Result<bool> {
+        let adapter: BluetoothAdapter = BluetoothAdapter::GetDefaultAsync()?.await?;
+        adapter.IsPeripheralRoleSupported()
+    }
+
     pub(crate) async fn is_advertising(&self) -> windows::core::Result<bool> {
         if self.services.is_empty() {
             return Ok(false);
@@ -77,6 +85,19 @@ impl PeripheralManager {
             gatt_object
                 .obj
                 .StartAdvertisingWithParameters(&advertisement_parameter)?;
+            // Check status: Aborted means the adapter rejected advertising
+            // (common on adapters that don't support peripheral role).
+            let status = gatt_object.obj.AdvertisementStatus()?;
+            if status == GattServiceProviderAdvertisementStatus::Aborted {
+                log::error!(
+                    "GATT service advertising was Aborted (adapter may not support peripheral role)"
+                );
+                return Err(windows::core::Error::new(
+                    windows::core::HRESULT(-1),
+                    "GATT service advertising aborted",
+                ));
+            }
+            log::info!("[WinRT] GATT advertising status: {:?}", status);
         }
 
         // On Windows, GattServiceProvider does not broadcast a LocalName in

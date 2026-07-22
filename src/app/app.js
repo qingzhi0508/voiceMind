@@ -2974,6 +2974,11 @@ async function selectAsrEngine(engine, { silent = false } = {}) {
           }
         }
       }));
+      unlisteners.push(await listen("ble-error", event => {
+        const p = event.payload || {};
+        console.error("ble-error:", p);
+        toast(p.error || p.detail || "Bluetooth error");
+      }));
     }
 
     /* ===== BLE ===== */
