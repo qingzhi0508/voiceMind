@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
 use windows::core::{Error, HRESULT};
+use windows::Devices::Bluetooth::Advertisement::{
+    BluetoothLEAdvertisement, BluetoothLEAdvertisementPublisher,
+};
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattLocalCharacteristicParameters, GattLocalDescriptorParameters, GattServiceProvider,
     GattServiceProviderAdvertisementStatus, GattServiceProviderAdvertisingParameters,
@@ -21,6 +24,11 @@ use windows::Foundation::EventRegistrationToken;
 pub(crate) struct PeripheralManager {
     event_handler: WinEventHandler,
     services: HashMap<Uuid, GattServiceProviderObject>,
+    // Extra advertisement publisher that broadcasts the local name + service
+    // UUID.  GattServiceProvider alone does NOT include the LocalName in its
+    // advertisement on Windows, so iOS clients that filter by name or rely on
+    // the scan response cannot discover the device.
+    name_publisher: Option<BluetoothLEAdvertisementPublisher>,
 }
 
 impl PeripheralManager {
@@ -28,6 +36,7 @@ impl PeripheralManager {
         let manager = Self {
             event_handler: WinEventHandler::new(sender_tx.clone()),
             services: HashMap::new(),
+            name_publisher: None,
         };
         if let Err(err) = manager.set_radio_listener().await {
             log::error!("Error setting radio listener: {}", err);
@@ -58,12 +67,15 @@ impl PeripheralManager {
         return Ok(self.are_all_services_started()?);
     }
 
-    pub(crate) async fn start_advertising(&self, _: &str, _: &[Uuid]) -> windows::core::Result<()> {
+    pub(crate) async fn start_advertising(
+        &mut self,
+        name: &str,
+        uuids: &[Uuid],
+    ) -> windows::core::Result<()> {
         let advertisement_parameter = GattServiceProviderAdvertisingParameters::new()?;
         advertisement_parameter.SetIsDiscoverable(true)?;
         advertisement_parameter.SetIsConnectable(true)?;
 
-        // TODO: add name and uuid in advertisement or change adapter name
         for gatt_object in self.services.values().into_iter() {
             if gatt_object.obj.AdvertisementStatus()?
                 == GattServiceProviderAdvertisementStatus::Started
@@ -76,10 +88,53 @@ impl PeripheralManager {
                 .StartAdvertisingWithParameters(&advertisement_parameter)?;
         }
 
+        // GattServiceProvider does not broadcast a LocalName on Windows, so
+        // iOS clients that scan by name cannot discover us.  Start a parallel
+        // BluetoothLEAdvertisementPublisher that includes the device name and
+        // service UUID in the advertisement payload.
+        self.start_name_publisher(name, uuids)?;
+
         Ok(())
     }
 
-    pub(crate) async fn stop_advertising(&self) -> windows::core::Result<()> {
+    /// Publish a connectable advertisement containing the local name and
+    /// service UUIDs via `BluetoothLEAdvertisementPublisher`.
+    fn start_name_publisher(
+        &mut self,
+        name: &str,
+        uuids: &[Uuid],
+    ) -> windows::core::Result<()> {
+        // Stop any previous publisher before starting a new one.
+        if let Some(prev) = self.name_publisher.take() {
+            if let Err(e) = prev.Stop() {
+                log::warn!("Failed to stop previous name publisher: {}", e);
+            }
+        }
+
+        let publisher = BluetoothLEAdvertisementPublisher::new()?;
+        let advertisement: BluetoothLEAdvertisement = publisher.Advertisement()?;
+
+        // Local name
+        advertisement.SetLocalName(&windows::core::HSTRING::from(name))?;
+
+        // Service UUIDs
+        for uuid in uuids {
+            let guid: windows::core::GUID = uuid.as_u128().into();
+            advertisement.ServiceUuids()?.Append(guid)?;
+        }
+
+        publisher.Start()?;
+        self.name_publisher = Some(publisher);
+
+        log::info!(
+            "BLE name publisher started: name={}, {} service UUID(s)",
+            name,
+            uuids.len()
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn stop_advertising(&mut self) -> windows::core::Result<()> {
         for gatt_object in self.services.values().into_iter() {
             if gatt_object.obj.AdvertisementStatus()?
                 != GattServiceProviderAdvertisementStatus::Stopped
@@ -87,6 +142,14 @@ impl PeripheralManager {
                 gatt_object.obj.StopAdvertising()?;
             }
         }
+
+        // Stop the supplementary name/UUID publisher.
+        if let Some(publisher) = self.name_publisher.take() {
+            if let Err(e) = publisher.Stop() {
+                log::warn!("Failed to stop name publisher: {}", e);
+            }
+        }
+
         Ok(())
     }
 
