@@ -31,10 +31,6 @@ impl PeripheralImpl for Peripheral {
         Ok(self.peripheral_manager.is_powered().await?)
     }
 
-    async fn is_peripheral_supported(&mut self) -> Result<bool, Error> {
-        Ok(self.peripheral_manager.is_peripheral_supported().await?)
-    }
-
     async fn start_advertising(&mut self, name: &str, uuids: &[Uuid]) -> Result<(), Error> {
         if let Err(err) = self.peripheral_manager.start_advertising(name, uuids).await {
             return Err(Error::from(err));

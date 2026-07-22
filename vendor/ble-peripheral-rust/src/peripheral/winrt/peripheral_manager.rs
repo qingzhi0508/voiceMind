@@ -51,14 +51,6 @@ impl PeripheralManager {
         radio.State().map(|state| state.0 == 1)
     }
 
-    /// Check if this adapter supports BLE peripheral (advertising) role.
-    /// Many cheap Bluetooth adapters (especially Realtek) only support the
-    /// central role and cannot act as a peripheral.
-    pub(crate) async fn is_peripheral_supported(&self) -> windows::core::Result<bool> {
-        let adapter: BluetoothAdapter = BluetoothAdapter::GetDefaultAsync()?.await?;
-        adapter.IsPeripheralRoleSupported()
-    }
-
     pub(crate) async fn is_advertising(&self) -> windows::core::Result<bool> {
         if self.services.is_empty() {
             return Ok(false);
@@ -66,15 +58,12 @@ impl PeripheralManager {
         return Ok(self.are_all_services_started()?);
     }
 
-    pub(crate) async fn start_advertising(
-        &mut self,
-        name: &str,
-        uuids: &[Uuid],
-    ) -> windows::core::Result<()> {
+    pub(crate) async fn start_advertising(&self, _: &str, _: &[Uuid]) -> windows::core::Result<()> {
         let advertisement_parameter = GattServiceProviderAdvertisingParameters::new()?;
         advertisement_parameter.SetIsDiscoverable(true)?;
         advertisement_parameter.SetIsConnectable(true)?;
 
+        // TODO: add name and uuid in advertisement or change adapter name
         for gatt_object in self.services.values().into_iter() {
             if gatt_object.obj.AdvertisementStatus()?
                 == GattServiceProviderAdvertisementStatus::Started
@@ -86,17 +75,6 @@ impl PeripheralManager {
                 .obj
                 .StartAdvertisingWithParameters(&advertisement_parameter)?;
         }
-
-        // Note: GattServiceProvider advertising is asynchronous -- the status
-        // may briefly show Aborted/Stopped before transitioning to Started.
-        // We do NOT check the status here (the original working code didn't
-        // either) to avoid false failures during the transition window.
-
-        log::info!(
-            "BLE advertising started (name request: '{}', {} service UUID(s))",
-            name,
-            uuids.len()
-        );
 
         Ok(())
     }

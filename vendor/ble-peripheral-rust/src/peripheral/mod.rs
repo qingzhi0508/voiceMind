@@ -29,13 +29,6 @@ pub trait PeripheralImpl: Send + Sync {
 
     async fn is_powered(&mut self) -> Result<bool, Error>;
 
-    /// Whether the adapter supports BLE peripheral (advertising) role.
-    /// Default: true (macOS/Linux always support it). Windows may return false
-    /// for adapters that only support the central role.
-    async fn is_peripheral_supported(&mut self) -> Result<bool, Error> {
-        Ok(true)
-    }
-
     async fn is_advertising(&mut self) -> Result<bool, Error>;
 
     async fn start_advertising(&mut self, name: &str, uuids: &[Uuid]) -> Result<(), Error>;
